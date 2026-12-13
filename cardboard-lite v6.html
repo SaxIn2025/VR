@@ -1,0 +1,1219 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Cardboard Lite</title>
+<style>
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  html,body{margin:0;height:100%;background:#000;color:#eef1f6;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+  #gl{position:fixed;top:0;left:0;width:100%;height:100%;touch-action:none;display:block}
+  #cine{position:fixed;top:0;left:0;width:100%;height:100%;background:#000;pointer-events:none;overflow:hidden}
+  #cine *{pointer-events:none}
+  .eye{position:absolute;top:0;bottom:0;overflow:hidden}
+  .eye.l{left:0;width:50%}
+  .eye.r{left:50%;width:50%}
+  #cine.mono .eye.l{width:100%}
+  #cine.mono .eye.r{display:none}
+  .fr{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#000}
+  .fr iframe{width:100%;height:100%;border:0;display:block}
+  .cinehint{position:absolute;left:0;right:0;bottom:4%;text-align:center;color:#cfd6e4;font-size:3vh;transition:opacity 1.2s;opacity:1}
+  .cinehint.off{opacity:0}
+  #start{position:fixed;top:0;left:0;right:0;bottom:0;background:#0b0d12;overflow:auto;padding:20px;-webkit-overflow-scrolling:touch}
+  .card{max-width:520px;margin:0 auto;padding-top:4vh}
+  h1{margin:0;font-size:30px}
+  .sub,.hint{color:#97a3b8;font-size:14px;margin:6px 0}
+  .btn{background:#1d2a40;color:#eef1f6;border:1px solid #33486b;border-radius:12px;padding:12px 16px;font:inherit;cursor:pointer}
+  .btn.primary{background:#3d6bff;border-color:#3d6bff;width:100%;margin:22px 0 14px;font-weight:700;font-size:20px;padding:18px}
+  .chk{display:block;margin:8px 0;color:#c9d1e0}
+  #msg{color:#ffb86b;margin:12px 0;font-size:14px}
+  details{margin-top:18px;color:#97a3b8}
+  pre{white-space:pre-wrap;font:11px/1.5 monospace;margin:8px 0;color:#97a3b8}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="cine" hidden>
+  <div class="eye l"><div class="fr" id="cl"></div><div class="cinehint"></div></div>
+  <div class="eye r"><div class="fr" id="cr"></div><div class="cinehint"></div></div>
+</div>
+
+<div id="start">
+  <div class="card">
+    <h1>Cardboard Lite</h1>
+    <p class="sub">Visor VR liviano &middot; prototipo 0.3</p>
+    <div id="msg" hidden></div>
+    <button id="enter" class="btn primary">Entrar a VR</button>
+    <label class="chk"><input id="vr" type="checkbox" checked> Vista VR (dos ojos)</label>
+    <p class="hint">Tocá «Entrar», girá el teléfono en horizontal y ponelo en el visor. Adentro, mirá un botón (el punto del centro es el cursor) y tocá la pantalla para elegir. Mantené presionado para recentrar.</p>
+    <p class="hint">Los sensores solo funcionan si la página se abre por HTTPS.</p>
+    <div id="status" class="hint"></div>
+    <details><summary>Diagnóstico de sensores</summary><pre id="debug"></pre></details>
+  </div>
+</div>
+<input id="file" type="file" accept="video/*" hidden>
+
+<script>
+(() => {
+'use strict';
+const D = Math.PI / 180;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const $ = id => document.getElementById(id);
+
+/* ====================== Ajustes ====================== */
+const DEF = {src:'auto', ipd:63, dist:4, size:5, curve:0.3, edge:0.8, k1:0.34, k2:0.55, lens:0,
+  quality:0.75, smooth:0.5, rot:-1, profile:'v2', vr:true, mode:'mono', env:0, bright:1, vol:1,
+  gaze:false, dwell:1.5, cine:0.7};
+const S = Object.assign({}, DEF);
+try { Object.assign(S, JSON.parse(localStorage.getItem('cardboardLite3') || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem('cardboardLite3', JSON.stringify(S)); } catch (e) {} };
+let REC = {yt: [], url: []};
+try { REC = Object.assign(REC, JSON.parse(localStorage.getItem('cardboardLite3rec') || '{}')); } catch (e) {}
+const pushRec = (k, v) => { REC[k] = [v].concat(REC[k].filter(x => x !== v)).slice(0, 3); try { localStorage.setItem('cardboardLite3rec', JSON.stringify(REC)); } catch (e) {} };
+
+function showMsg(t) { const m = $('msg'); m.textContent = t; m.hidden = !t; }
+window.addEventListener('error', e => showMsg('Error: ' + (e.message || 'desconocido')));
+$('vr').checked = !!S.vr;
+$('vr').onchange = e => { S.vr = e.target.checked; save(); };
+$('enter').onclick = () => enterVR();
+
+const canvas = $('gl');
+let gl = null;
+try { gl = canvas.getContext('webgl', {antialias:false, depth:false, alpha:false, powerPreference:'low-power'}) || canvas.getContext('experimental-webgl'); } catch (e) {}
+if (!gl) { $('enter').onclick = () => showMsg('Este dispositivo no soporta WebGL.'); showMsg('Este dispositivo no soporta WebGL.'); return; }
+
+/* ====================== Estado ====================== */
+const state = {started:false, view:'home', tab:'visor', qsOpen:false, ctrlOn:true, ctrlUntil:0,
+  toastText:'', toastUntil:0, source:null, name:'', loading:false};
+let usingVideo = false, meshDirty = true, vdirty = false, stream = null, blobUrl = null, bat = null;
+const video = document.createElement('video');
+video.playsInline = true; video.setAttribute('playsinline', ''); video.loop = true;
+const hasVFC = 'requestVideoFrameCallback' in video;
+if (hasVFC) { const cb = () => { vdirty = true; video.requestVideoFrameCallback(cb); }; video.requestVideoFrameCallback(cb); }
+
+/* ====================== Matemática ====================== */
+function qmul(a, b) {
+  return [
+    a[0]*b[3] + a[3]*b[0] + a[1]*b[2] - a[2]*b[1],
+    a[1]*b[3] + a[3]*b[1] + a[2]*b[0] - a[0]*b[2],
+    a[2]*b[3] + a[3]*b[2] + a[0]*b[1] - a[1]*b[0],
+    a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2],
+  ];
+}
+function vrot(q, v) {
+  const [x, y, z, w] = q;
+  const cx = y*v[2] - z*v[1] + w*v[0], cy = z*v[0] - x*v[2] + w*v[1], cz = x*v[1] - y*v[0] + w*v[2];
+  return [v[0] + 2*(y*cz - z*cy), v[1] + 2*(z*cx - x*cz), v[2] + 2*(x*cy - y*cx)];
+}
+const qAxis = (ax, ay, az, ang) => { const s = Math.sin(ang/2); return [ax*s, ay*s, az*s, Math.cos(ang/2)]; };
+
+/* ====================== Sensores (3DOF) ====================== */
+let sensorOk = false, sensorsOn = false, relOk = false, absOk = false;
+const oriRel = {a:0, b:0, g:0}, oriAbs = {a:0, b:0, g:0};
+let yawOff = 0, yaw = 0, pitch = 0, rollFix = 0, qf = null, lastT = 0;
+const dbg = {ori:0, abs:0, mot:0, rate:{ori:0, abs:0, mot:0}, t0:performance.now(), o:null, a:null, rr:null, acc:null};
+const headPos = [0, 0, 0];   // aquí se conectará el tracking 6DOF por cámara
+
+const screenAngle = () => (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle : (window.orientation || 0);
+function setOri(dst, e) {
+  if (e.alpha == null || e.beta == null || e.gamma == null) return false;
+  dst.a = e.alpha; dst.b = e.beta; dst.g = e.gamma; sensorOk = true; return true;
+}
+function activeOri() {
+  if (S.src === 'rel' && relOk) return oriRel;
+  if (S.src === 'abs' && absOk) return oriAbs;
+  return absOk ? oriAbs : oriRel;
+}
+async function enableSensors() {
+  if (sensorsOn) return;
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    try { await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  }
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+    try { await DeviceMotionEvent.requestPermission(); } catch (e) {}
+  }
+  window.addEventListener('deviceorientation', e => {
+    dbg.ori++; dbg.o = {a: e.alpha, b: e.beta, g: e.gamma, abs: e.absolute};
+    if (setOri(oriRel, e)) relOk = true;
+  }, true);
+  window.addEventListener('deviceorientationabsolute', e => {
+    dbg.abs++; dbg.a = {a: e.alpha, b: e.beta, g: e.gamma};
+    if (setOri(oriAbs, e)) absOk = true;
+  }, true);
+  window.addEventListener('devicemotion', e => { dbg.mot++; dbg.rr = e.rotationRate; dbg.acc = e.accelerationIncludingGravity; }, true);
+  sensorsOn = true;
+}
+function sensorQuatRaw() {
+  const o = activeOri();
+  const x = o.b*D, y = o.a*D, z = -o.g*D;
+  const c1 = Math.cos(x/2), c2 = Math.cos(y/2), c3 = Math.cos(z/2);
+  const s1 = Math.sin(x/2), s2 = Math.sin(y/2), s3 = Math.sin(z/2);
+  let q = [s1*c2*c3 + c1*s2*s3, c1*s2*c3 - s1*c2*s3, c1*c2*s3 - s1*s2*c3, c1*c2*c3 + s1*s2*s3];
+  q = qmul(q, [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]);
+  const ang = S.rot >= 0 ? S.rot : screenAngle();
+  return qmul(q, qAxis(0, 0, 1, -ang*D));
+}
+function sensorQuat() { const q = sensorQuatRaw(); return rollFix ? qmul(q, qAxis(0, 0, 1, rollFix)) : q; }
+// Filtro adaptativo: sin temblor con la cabeza quieta, casi sin retraso al moverse rápido.
+function headQuat(now) {
+  if (!sensorOk) return qmul(qAxis(0, 1, 0, yaw), qAxis(1, 0, 0, pitch));
+  const qn = sensorQuat();
+  const dt = clamp((now - lastT) / 1000, 0.001, 0.1); lastT = now;
+  if (!qf || S.smooth <= 0) qf = qn;
+  else {
+    let dot = qf[0]*qn[0] + qf[1]*qn[1] + qf[2]*qn[2] + qf[3]*qn[3];
+    const sg = dot < 0 ? -1 : 1; dot *= sg;
+    const speed = 2 * Math.acos(Math.min(1, dot)) / dt;
+    const cutoff = (4 - 3.3 * S.smooth) + 4 * speed;
+    const alpha = 1 / (1 + (1 / (2 * Math.PI * cutoff)) / dt);
+    const o = [0, 0, 0, 0]; let n = 0;
+    for (let i = 0; i < 4; i++) { o[i] = qf[i] * (1 - alpha) + sg * qn[i] * alpha; n += o[i] * o[i]; }
+    n = 1 / Math.sqrt(n); qf = [o[0]*n, o[1]*n, o[2]*n, o[3]*n];
+  }
+  return qmul(qAxis(0, 1, 0, yawOff), qf);
+}
+function recenter(snap) {
+  if (!sensorOk) { yaw = 0; pitch = 0; return; }
+  const q0 = sensorQuatRaw();
+  const f = vrot(q0, [0, 0, -1]);
+  if (S.rot < 0) {
+    if (snap && Math.abs(f[1]) < 0.5) {
+      const u = vrot(q0, [0, 1, 0]), r = vrot(q0, [1, 0, 0]);
+      rollFix = Math.round(Math.atan2(-r[1], u[1]) / (Math.PI / 2)) * (Math.PI / 2);
+    }
+  } else rollFix = 0;
+  yawOff = Math.atan2(f[0], -f[2]);
+}
+
+/* ====================== WebGL ====================== */
+const PROJ_FOV = 100, TH = Math.tan(PROJ_FOV * D / 2);
+
+const VS_Q = `
+attribute vec3 aPos; attribute vec2 aUV;
+uniform mat4 uView, uProj;
+uniform vec2 uK, uLens; uniform float uAsp, uTH, uEdge;
+varying vec2 vUV;
+void main(){
+  vUV = aUV;
+  vec4 c = uProj * uView * vec4(aPos, 1.0);
+  if (c.w < 0.05) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec2 p = c.xy / c.w;
+  vec2 d = vec2(p.x * uAsp, p.y) * uTH;
+  float r = length(d);
+  float rs = r / (1.0 + uK.x * r * r + uK.y * r * r * r * r);
+  for (int i = 0; i < 6; i++) {
+    float q2 = rs * rs;
+    float f = rs * (1.0 + uK.x * q2 + uK.y * q2 * q2) - r;
+    float df = 1.0 + 3.0 * uK.x * q2 + 5.0 * uK.y * q2 * q2;
+    rs -= f / df;
+  }
+  float s = (r > 0.00001) ? uTH * rs / (r * uEdge) : uTH / uEdge;
+  p = uLens + p * s;
+  gl_Position = vec4(p * c.w, c.z, c.w);
+}`;
+const FS_Q = `
+precision mediump float;
+varying vec2 vUV;
+uniform sampler2D uTex; uniform vec4 uRect; uniform vec4 uTint;
+uniform float uMode, uProg, uBright;
+void main(){
+  if (uMode > 1.5) {
+    vec2 q = vUV * 2.0 - 1.0;
+    float r = length(q);
+    float a = atan(q.x, q.y);
+    float ang = (a < 0.0 ? a + 6.28318 : a) / 6.28318;
+    float dotm = 1.0 - smoothstep(0.14, 0.2, r);
+    float halo = 1.0 - smoothstep(0.2, 0.3, r);
+    float ring = smoothstep(0.56, 0.62, r) * (1.0 - smoothstep(0.9, 0.96, r));
+    float on = step(0.001, uProg);
+    float fillm = step(ang, uProg) * on;
+    vec3 col = mix(vec3(1.0), vec3(0.36, 0.62, 1.0), fillm);
+    float al = max(dotm, ring * (0.5 + 0.5 * fillm));
+    vec3 outc = mix(vec3(0.0), col, al);
+    gl_FragColor = vec4(outc, max(al, halo * 0.35));
+    return;
+  }
+  vec4 t = texture2D(uTex, vUV * uRect.xy + uRect.zw);
+  gl_FragColor = vec4(t.rgb * uTint.rgb * uBright, t.a * uTint.a);
+}`;
+const VS_S = `
+attribute vec2 aP;
+void main(){ gl_Position = vec4(aP, 0.0, 1.0); }`;
+const FS_S = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec4 uVP; uniform mat3 uM; uniform vec3 uOrg;
+uniform vec2 uK, uLens; uniform float uAsp, uTH, uEdge, uBright, uStars;
+uniform vec3 uHor, uZen, uFlo, uGrid;
+float hash(vec3 p){ p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+void main(){
+  vec2 sp = (gl_FragCoord.xy - uVP.xy) / uVP.zw * 2.0 - 1.0;
+  vec2 dd = sp - uLens;
+  float rs = length(vec2(dd.x * uAsp, dd.y)) * uEdge;
+  float poly = 1.0 + uK.x * rs * rs + uK.y * rs * rs * rs * rs;
+  vec2 pp = dd * poly * uEdge / uTH;
+  vec3 v = normalize(vec3(pp.x * uAsp * uTH, pp.y * uTH, -1.0));
+  vec3 dir = v * uM;
+  float h = dir.y;
+  vec3 col = mix(uHor, uZen, pow(clamp(h, 0.0, 1.0), 0.55));
+  if (uStars > 0.0) { col += vec3(step(0.9965, hash(floor(dir * 220.0))) * uStars * smoothstep(0.0, 0.25, h)); }
+  if (h < 0.0) {
+    float t = (-1.6 - uOrg.y) / h;
+    vec2 pf = uOrg.xz + dir.xz * t;
+    vec2 g = abs(fract(pf + 0.5) - 0.5);
+    float lw = 0.012 + t * 0.0016;
+    float ln = 1.0 - smoothstep(lw, lw * 2.2, min(g.x, g.y));
+    vec3 fl = mix(uFlo, uGrid, ln * exp(-t * 0.1) * 0.55);
+    col = mix(uHor * 0.85, fl, smoothstep(0.0, -0.1, h));
+  }
+  gl_FragColor = vec4(col * uBright, 1.0);
+}`;
+
+function mkShader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function mkProg(vs, fs, attribs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, mkShader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, mkShader(gl.FRAGMENT_SHADER, fs));
+  attribs.forEach((n, i) => gl.bindAttribLocation(p, i, n));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); u[info.name] = gl.getUniformLocation(p, info.name); }
+  return {p, u};
+}
+let Q, SK;
+try { Q = mkProg(VS_Q, FS_Q, ['aPos', 'aUV']); SK = mkProg(VS_S, FS_S, ['aP']); }
+catch (e) { $('enter').onclick = () => showMsg('Error de gráficos: ' + e.message); showMsg('Error de gráficos: ' + e.message); return; }
+
+gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.SCISSOR_TEST);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+const glReady = true;
+const triBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+
+function setTexParams(mip) {
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+}
+
+/* Textura de la pantalla grande (video o patrón de prueba) */
+const texScr = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, texScr); setTexParams(false);
+function makePattern() {
+  const c = document.createElement('canvas'); c.width = 1280; c.height = 720;
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 1280, 720);
+  gr.addColorStop(0, '#10243f'); gr.addColorStop(1, '#3b1f4a');
+  g.fillStyle = gr; g.fillRect(0, 0, 1280, 720);
+  g.strokeStyle = 'rgba(255,255,255,.28)'; g.lineWidth = 2;
+  for (let x = 0; x <= 1280; x += 80) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 720); g.stroke(); }
+  for (let y = 0; y <= 720; y += 80) { g.beginPath(); g.moveTo(0, y); g.lineTo(1280, y); g.stroke(); }
+  g.strokeStyle = '#fff'; g.lineWidth = 4; g.strokeRect(2, 2, 1276, 716);
+  g.beginPath(); g.arc(640, 360, 300, 0, 7); g.stroke();
+  g.beginPath(); g.arc(640, 360, 150, 0, 7); g.stroke();
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 84px system-ui,sans-serif'; g.fillText('Patrón de prueba', 640, 340);
+  g.font = '34px system-ui,sans-serif'; g.fillText('Las líneas de la cuadrícula deben verse rectas', 640, 410);
+  return c;
+}
+const patternCanvas = makePattern();
+function showPattern() {
+  releaseVideo();
+  state.source = 'pattern'; state.name = 'Patrón de prueba'; usingVideo = false; meshDirty = true;
+  gl.bindTexture(gl.TEXTURE_2D, texScr);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, patternCanvas);
+  go('player');
+}
+
+/* Pantalla virtual curva (malla en CPU: la lente se aplica por vértice) */
+const scrBuf = gl.createBuffer(), scrIbo = gl.createBuffer();
+let scrCount = 0, lastAR = 0;
+function buildScreen(ar) {
+  const NX = 64, NY = clamp(Math.round(NX / ar), 8, 128);
+  const w = S.size, h = w / ar, d = S.dist, theta = w / d, cv = S.curve;
+  const verts = new Float32Array((NX + 1) * (NY + 1) * 5);
+  let n = 0;
+  for (let iy = 0; iy <= NY; iy++) for (let ix = 0; ix <= NX; ix++) {
+    const u = ix / NX, v = iy / NY, th = (u - 0.5) * theta;
+    const xf = (u - 0.5) * w, xc = d * Math.sin(th), zc = -d * Math.cos(th);
+    verts[n++] = xf + (xc - xf) * cv; verts[n++] = (v - 0.5) * h; verts[n++] = -d + (zc + d) * cv;
+    verts[n++] = u; verts[n++] = v;
+  }
+  const idx = new Uint16Array(NX * NY * 6); let m = 0;
+  for (let iy = 0; iy < NY; iy++) for (let ix = 0; ix < NX; ix++) {
+    const a = iy * (NX + 1) + ix, b = a + 1, c = a + NX + 1, e = c + 1;
+    idx[m++] = a; idx[m++] = b; idx[m++] = c; idx[m++] = b; idx[m++] = e; idx[m++] = c;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, scrBuf); gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, scrIbo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+  scrCount = idx.length; lastAR = ar; meshDirty = false;
+}
+function currentAR() {
+  let w = 16, h = 9;
+  if (usingVideo && video.videoWidth) { w = video.videoWidth; h = video.videoHeight; }
+  if (S.mode === 'sbs') w /= 2;
+  if (S.mode === 'tb') h /= 2;
+  return w / h;
+}
+function uvRect(eye) {
+  const e = eye > 0 ? 1 : 0;
+  if (S.mode === 'sbs') return [0.5, 1, 0.5 * e, 0];
+  if (S.mode === 'tb') return [1, 0.5, 0, e ? 0 : 0.5];
+  return [1, 1, 0, 0];
+}
+
+function viewMat(q, eyeX) {
+  const [x, y, z, w] = q, p = headPos;
+  const r00 = 1-2*(y*y+z*z), r01 = 2*(x*y-z*w), r02 = 2*(x*z+y*w);
+  const r10 = 2*(x*y+z*w), r11 = 1-2*(x*x+z*z), r12 = 2*(y*z-x*w);
+  const r20 = 2*(x*z-y*w), r21 = 2*(y*z+x*w), r22 = 1-2*(x*x+y*y);
+  const tx = -(r00*p[0] + r10*p[1] + r20*p[2]) - eyeX;
+  const ty = -(r01*p[0] + r11*p[1] + r21*p[2]);
+  const tz = -(r02*p[0] + r12*p[1] + r22*p[2]);
+  return new Float32Array([r00, r01, r02, 0,  r10, r11, r12, 0,  r20, r21, r22, 0,  tx, ty, tz, 1]);
+}
+function projMat(fovDeg, aspect) {
+  const f = 1 / Math.tan(fovDeg * D / 2), n = 0.1, fa = 100;
+  return new Float32Array([f/aspect, 0, 0, 0,  0, f, 0, 0,  0, 0, (fa+n)/(n-fa), -1,  0, 0, 2*fa*n/(n-fa), 0]);
+}
+
+/* Entornos (se dibujan por píxel, sin geometría) */
+const ENVS = [
+  {n:'Cielo',     hor:[0.50,0.58,0.70], zen:[0.10,0.14,0.26], flo:[0.09,0.11,0.15], grid:[0.55,0.65,0.85], stars:0},
+  {n:'Atardecer', hor:[0.95,0.52,0.34], zen:[0.13,0.09,0.28], flo:[0.10,0.07,0.13], grid:[0.95,0.55,0.65], stars:0.4},
+  {n:'Noche',     hor:[0.03,0.04,0.07], zen:[0.00,0.00,0.02], flo:[0.01,0.01,0.02], grid:[0.25,0.30,0.45], stars:1},
+  {n:'Negro',     black:true},
+];
+let envDim = 1;
+
+/* ====================== Paneles flotantes ====================== */
+const PANELS = [], P = {};
+function layoutPanel(p) {
+  const yw = p.yaw * D, pt = p.pitch * D;
+  const dir = [Math.sin(yw) * Math.cos(pt), Math.sin(pt), -Math.cos(yw) * Math.cos(pt)];
+  let r = [-dir[2], 0, dir[0]]; const n = Math.hypot(r[0], r[2]) || 1; r = [r[0]/n, 0, r[2]/n];
+  const u = [r[1]*dir[2] - r[2]*dir[1], r[2]*dir[0] - r[0]*dir[2], r[0]*dir[1] - r[1]*dir[0]];
+  p.L = {C:[dir[0]*p.dist, dir[1]*p.dist, dir[2]*p.dist], dir, r, u, len:p.dist};
+}
+function buildPanelMesh(p) {
+  layoutPanel(p);
+  if (!p.nx) { p.nx = Math.max(4, Math.round(p.w * 8)); p.ny = Math.max(2, Math.round(p.h * 8) + 1); }
+  const nx = p.nx, ny = p.ny;
+  const {C, r, u} = p.L, su = p.tw / p.cw, sv = p.th / p.ch;
+  const verts = new Float32Array((nx + 1) * (ny + 1) * 5); let n = 0;
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+    const lx = (i / nx - 0.5) * p.w, ly = (j / ny - 0.5) * p.h;
+    verts[n++] = C[0] + r[0]*lx + u[0]*ly; verts[n++] = C[1] + r[1]*lx + u[1]*ly; verts[n++] = C[2] + r[2]*lx + u[2]*ly;
+    verts[n++] = (i / nx) * su; verts[n++] = 1 - sv + (j / ny) * sv;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, p.vbo); gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+  if (!p.icount) {
+    const idx = new Uint16Array(nx * ny * 6); let m = 0;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const a = j * (nx + 1) + i, b = a + 1, c = a + nx + 1, e = c + 1;
+      idx[m++] = a; idx[m++] = b; idx[m++] = c; idx[m++] = b; idx[m++] = e; idx[m++] = c;
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, p.ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    p.icount = idx.length;
+  }
+}
+function mkPanel(o) {
+  const cv = document.createElement('canvas'); cv.width = o.cw; cv.height = o.ch;
+  const p = Object.assign({tw:o.cw, th:o.ch, yaw:0, pitch:0, dist:2, w:1, h:1, cv, ctx:cv.getContext('2d'),
+    tex:gl.createTexture(), vbo:gl.createBuffer(), ibo:gl.createBuffer(), icount:0, regions:[], hover:null,
+    dirty:true, visible:false, interactive:true, alpha:1, L:null}, o);
+  gl.bindTexture(gl.TEXTURE_2D, p.tex); setTexParams(true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, o.cw, o.ch, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  buildPanelMesh(p); PANELS.push(p); P[p.id] = p; return p;
+}
+function redraw(p) {
+  const c = p.ctx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, p.cv.width, p.cv.height);
+  p.regions.length = 0; p.draw(p, c);
+  gl.bindTexture(gl.TEXTURE_2D, p.tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.cv);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  p.dirty = false;
+}
+const dirtyAll = () => PANELS.forEach(p => p.dirty = true);
+function placeCtrl(ar) {
+  const hh = (S.size / ar) / 2;
+  const ang = Math.atan(hh / S.dist) / D;
+  const p = P.ctrl; p.pitch = -(ang + 10); p.dist = Math.max(2.2, S.dist * 0.9);
+  p.w = p.dist * 0.9; p.h = p.w / 4; buildPanelMesh(p);
+}
+
+/* ====================== Dibujo 2D de la interfaz ====================== */
+const C = {bg:'rgba(26,28,34,0.97)', edge:'rgba(255,255,255,0.12)', btn:'rgba(255,255,255,0.10)', hov:'rgba(255,255,255,0.27)',
+  acc:'#3d6bff', accHov:'#5f87ff', txt:'#f3f5f9', sub:'#a6afc0'};
+const FONT = 'system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif';
+const font = (c, size, w) => { c.font = (w || '500') + ' ' + size + 'px ' + FONT; };
+function rr(c, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+function txt(c, s, x, y, size, color, align, weight, maxW) {
+  font(c, size, weight); c.fillStyle = color || C.txt; c.textAlign = align || 'left'; c.textBaseline = 'middle';
+  if (maxW) while (s.length > 1 && c.measureText(s).width > maxW) s = s.slice(0, -2) + '…';
+  c.fillText(s, x, y);
+}
+function wrap(c, s, x, y, maxW, lh, size, color, align) {
+  font(c, size); const words = s.split(' '); let line = '', yy = y;
+  for (const w of words) {
+    const t = line ? line + ' ' + w : w;
+    if (c.measureText(t).width > maxW && line) { txt(c, line, x, yy, size, color, align); yy += lh; line = w; } else line = t;
+  }
+  if (line) { txt(c, line, x, yy, size, color, align); yy += lh; }
+  return yy;
+}
+function panelBg(p, r) {
+  const c = p.ctx; rr(c, 2, 2, p.tw - 4, p.th - 4, r || 44);
+  c.fillStyle = C.bg; c.fill(); c.lineWidth = 3; c.strokeStyle = C.edge; c.stroke();
+}
+
+const ST = (c, d) => c.stroke(new Path2D(d)), FL = (c, d) => c.fill(new Path2D(d));
+let batLevel = null;
+const IC = {
+  grid: c => FL(c, 'M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z'),
+  play: c => FL(c, 'M8 5.5v13l10.5-6.5z'),
+  pause: c => FL(c, 'M6.5 5h4v14h-4zM13.5 5h4v14h-4z'),
+  video: c => { ST(c, 'M3 7.5A2.5 2.5 0 0 1 5.5 5h8A2.5 2.5 0 0 1 16 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-8A2.5 2.5 0 0 1 3 16.5z'); ST(c, 'M16 10l5-3v10l-5-3'); },
+  globe: c => { ST(c, 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z'); ST(c, 'M3 12h18'); ST(c, 'M12 3c3.2 3 3.2 15 0 18'); ST(c, 'M12 3c-3.2 3-3.2 15 0 18'); },
+  monitor: c => { ST(c, 'M3.5 5h17v11h-17z'); ST(c, 'M8.5 20h7M12 16v4'); },
+  gear: c => {
+    c.beginPath();
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; c.moveTo(12 + 7*Math.cos(a), 12 + 7*Math.sin(a)); c.lineTo(12 + 10*Math.cos(a), 12 + 10*Math.sin(a)); }
+    c.stroke(); ST(c, 'M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14z'); ST(c, 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z');
+  },
+  sun: c => {
+    ST(c, 'M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z'); c.beginPath();
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; c.moveTo(12 + 6.5*Math.cos(a), 12 + 6.5*Math.sin(a)); c.lineTo(12 + 9.5*Math.cos(a), 12 + 9.5*Math.sin(a)); }
+    c.stroke();
+  },
+  vol1: c => { FL(c, 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z'); ST(c, 'M15.5 9.5a3.5 3.5 0 0 1 0 5'); },
+  vol2: c => { FL(c, 'M3 9.5v5h3.5L11 18.5v-13L6.5 9.5z'); ST(c, 'M14.5 9.5a3.5 3.5 0 0 1 0 5'); ST(c, 'M17.2 6.8a7 7 0 0 1 0 10.4'); },
+  battery: c => {
+    ST(c, 'M3 7.5h15v9H3z'); FL(c, 'M19.5 10.5h1.5v3h-1.5z');
+    const lv = batLevel == null ? 1 : batLevel; c.fillRect(4.6, 9.1, 11.8 * lv, 5.8);
+  },
+  wifi: c => { ST(c, 'M2.5 9.5a14 14 0 0 1 19 0'); ST(c, 'M5.5 13a9.5 9.5 0 0 1 13 0'); ST(c, 'M8.5 16.5a5 5 0 0 1 7 0'); FL(c, 'M12 18.8a1.4 1.4 0 1 0 .001 0z'); },
+  close: c => ST(c, 'M6 6l12 12M18 6L6 18'),
+  back: c => ST(c, 'M15 5l-7 7 7 7'),
+  minus: c => ST(c, 'M6 12h12'),
+  plus: c => ST(c, 'M6 12h12M12 6v12'),
+  recenter: c => { ST(c, 'M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10z'); ST(c, 'M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4'); },
+  visor: c => { ST(c, 'M3 8.5A2.5 2.5 0 0 1 5.5 6h13A2.5 2.5 0 0 1 21 8.5v6a2.5 2.5 0 0 1-2.5 2.5h-3.2l-1.6-2.4h-3.4L8.7 17H5.5A2.5 2.5 0 0 1 3 14.5z'); FL(c, 'M8 10.2a1.5 1.5 0 1 0 .001 0z'); FL(c, 'M16 10.2a1.5 1.5 0 1 0 .001 0z'); },
+  landscape: c => { ST(c, 'M2.5 19l6-9 4 5.5 3-3.5 6 7z'); ST(c, 'M17 5a2 2 0 1 0 .001 0z'); },
+  power: c => { ST(c, 'M12 3v8'); ST(c, 'M7 6.8a7.5 7.5 0 1 0 10 0'); },
+  eye: c => { ST(c, 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z'); ST(c, 'M12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z'); },
+  help: c => { ST(c, 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z'); c.font = 'bold 13px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('?', 12, 12.6); },
+  back10: c => { ST(c, 'M12 4.5a7.5 7.5 0 1 1-7.1 5.1'); ST(c, 'M12 1.2L8.6 4.5 12 7.8'); c.font = 'bold 8px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('10', 12, 13.2); },
+  fwd10: c => { ST(c, 'M12 4.5a7.5 7.5 0 1 0 7.1 5.1'); ST(c, 'M12 1.2l3.4 3.3L12 7.8'); c.font = 'bold 8px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('10', 12, 13.2); },
+};
+function icon(c, name, cx, cy, size, color, lw) {
+  const f = IC[name]; if (!f) return;
+  c.save(); c.translate(cx, cy); const s = size / 24; c.scale(s, s); c.translate(-12, -12);
+  c.strokeStyle = color; c.fillStyle = color; c.lineWidth = lw || 2; c.lineCap = 'round'; c.lineJoin = 'round';
+  try { f(c); } catch (e) {}
+  c.restore();
+}
+
+/* Botón: dibuja el fondo y registra la zona activa */
+function btn(p, o) {
+  const c = p.ctx, hov = p.hover === o.id && !o.disabled;
+  const r = o.r != null ? o.r : Math.min(o.w, o.h) / 2;
+  rr(c, o.x, o.y, o.w, o.h, r);
+  c.fillStyle = o.active ? (hov ? C.accHov : C.acc) : hov ? C.hov : (o.fill || C.btn);
+  c.fill();
+  if (hov) { c.lineWidth = 5; c.strokeStyle = 'rgba(255,255,255,0.92)'; rr(c, o.x + 2.5, o.y + 2.5, o.w - 5, o.h - 5, Math.max(0, r - 2.5)); c.stroke(); }
+  if (!o.disabled) p.regions.push(o);
+}
+function tile(p, o) {
+  const small = o.w < 250, c = p.ctx;
+  btn(p, Object.assign({r:34}, o));
+  const cx = o.x + o.w / 2, circ = small ? 84 : 100, cy = o.y + (small ? 62 : 74);
+  c.beginPath(); c.arc(cx, cy, circ / 2, 0, 7); c.fillStyle = 'rgba(255,255,255,0.12)'; c.fill();
+  icon(c, o.icon, cx, cy, small ? 44 : 54, o.disabled ? 'rgba(255,255,255,0.35)' : C.txt, 2);
+  const dim = o.disabled ? 'rgba(255,255,255,0.4)' : C.txt;
+  txt(c, o.label, cx, o.y + o.h - (small ? 62 : 64), small ? 32 : 38, dim, 'center', '700', o.w - 16);
+  txt(c, o.sub, cx, o.y + o.h - (small ? 28 : 28), small ? 22 : 25, C.sub, 'center', '500', o.w - 16);
+}
+function header(p, title, back) {
+  const c = p.ctx;
+  if (back) {
+    btn(p, {id:'back', x:34, y:26, w:76, h:76, onTap:() => go('home')});
+    icon(c, 'back', 72, 64, 40, C.txt, 2.4);
+    txt(c, title, 134, 64, 52, C.txt, 'left', '700');
+  } else txt(c, title, 48, 64, 56, C.txt, 'left', '700');
+}
+
+const pad2 = n => (n < 10 ? '0' : '') + n;
+const timeStr = () => { const d = new Date(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
+const dateStr = () => { try { return new Date().toLocaleDateString('es-AR', {weekday:'long', day:'numeric', month:'long'}); } catch (e) { return ''; } };
+const fmtT = s => { if (!isFinite(s)) return '0:00'; s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + pad2(m) : m) + ':' + pad2(s % 60); };
+
+/* ---------- Ventana central ---------- */
+const TABS = [{k:'visor', label:'Visor'}, {k:'lente', label:'Lente'}, {k:'controles', label:'Controles'}, {k:'pantalla', label:'Pantalla'}, {k:'sistema', label:'Sistema'}];
+const OPT_QUALITY = [[0.5, 'Baja'], [0.75, 'Media'], [1, 'Alta']];
+const SET = {
+  visor: [
+    {t:'cycle', k:'profile', label:'Perfil de lente', opts:[['v2', 'Cardboard v2'], ['v1', 'Cardboard v1'], ['custom', 'Personalizado']]},
+    {t:'step', k:'ipd', label:'Distancia entre ojos', min:50, max:75, step:1, fmt:v => v + ' mm'},
+    {t:'step', k:'edge', label:'Campo de visión', min:0.5, max:1.2, step:0.02, fmt:v => Math.round(2 * Math.atan(v) / D) + '°'},
+    {t:'step', k:'lens', label:'Centro de lente', min:-0.3, max:0.3, step:0.02, fmt:v => v.toFixed(2)},
+  ],
+  lente: [
+    {t:'step', k:'k1', label:'Distorsión K1', min:0, max:1, step:0.02, fmt:v => v.toFixed(2)},
+    {t:'step', k:'k2', label:'Distorsión K2', min:0, max:1, step:0.02, fmt:v => v.toFixed(2)},
+    {t:'cycle', k:'quality', label:'Calidad de imagen', opts:OPT_QUALITY},
+    {t:'cycle', k:'rot', label:'Rotación', opts:[[-1, 'Automática'], [0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']]},
+    {t:'cycle', k:'src', label:'Sensor', opts:[['auto', 'Automático'], ['abs', 'Absoluto'], ['rel', 'Relativo']]},
+  ],
+  controles: [
+    {t:'toggle', k:'gaze', label:'Elegir con la mirada'},
+    {t:'cycle', k:'dwell', label:'Tiempo de mirada', opts:[[1, '1 s'], [1.5, '1,5 s'], [2, '2 s'], [3, '3 s']]},
+    {t:'step', k:'smooth', label:'Suavizado', min:0, max:1, step:0.1, fmt:v => Math.round(v * 100) + '%'},
+  ],
+  pantalla: [
+    {t:'step', k:'dist', label:'Distancia', min:1.5, max:10, step:0.5, fmt:v => v.toFixed(1) + ' m'},
+    {t:'step', k:'size', label:'Tamaño', min:2, max:12, step:0.5, fmt:v => v.toFixed(1) + ' m'},
+    {t:'step', k:'curve', label:'Curvatura', min:0, max:1, step:0.1, fmt:v => Math.round(v * 100) + '%'},
+    {t:'step', k:'cine', label:'Tamaño en modo cine', min:0.4, max:1, step:0.1, fmt:v => Math.round(v * 100) + '%'},
+  ],
+  sistema: [
+    {t:'toggle', k:'vr', label:'Vista de dos ojos'},
+    {t:'action', label:'Restablecer ajustes', btn:'Restablecer', run:() => resetSettings()},
+    {t:'info', label:'Versión', value:'0.3'},
+  ],
+};
+const PROFILES = {v2:[0.34, 0.55], v1:[0.44, 0.16]};
+function afterSet(k) {
+  if (k === 'k1' || k === 'k2') S.profile = 'custom';
+  if (k === 'profile' && PROFILES[S.profile]) { S.k1 = PROFILES[S.profile][0]; S.k2 = PROFILES[S.profile][1]; }
+  if (k === 'dist' || k === 'size' || k === 'curve') meshDirty = true;
+  if (k === 'quality') resize();
+  if (k === 'vol') video.volume = S.vol;
+  if (k === 'cine') layoutCine();
+  if (k === 'rot') { rollFix = 0; recenter(true); }
+  if (k === 'src') { qf = null; recenter(false); }
+  save(); dirtyAll();
+}
+function stepVal(r, dir) { S[r.k] = clamp(+(S[r.k] + dir * r.step).toFixed(3), r.min, r.max); afterSet(r.k); }
+function cycleVal(r) { const i = r.opts.findIndex(o => o[0] === S[r.k]); S[r.k] = r.opts[(i + 1) % r.opts.length][0]; afterSet(r.k); }
+function resetSettings() { Object.assign(S, DEF); meshDirty = true; rollFix = 0; qf = null; resize(); video.volume = S.vol; save(); dirtyAll(); toast('Ajustes restablecidos', 2000); }
+
+function drawRow(p, r, i) {
+  const c = p.ctx, y = 130 + i * 88, id = 'row' + i, cy = y + 36;
+  txt(c, r.label, 340, cy, 31, C.txt, 'left', '500', 330);
+  if (r.t === 'step') {
+    btn(p, {id:id + '-', x:690, y:y + 2, w:68, h:68, onTap:() => stepVal(r, -1)}); icon(c, 'minus', 724, cy, 34, C.txt, 2.6);
+    txt(c, r.fmt(S[r.k]), 826, cy, 31, C.txt, 'center', '700');
+    btn(p, {id:id + '+', x:894, y:y + 2, w:68, h:68, onTap:() => stepVal(r, 1)}); icon(c, 'plus', 928, cy, 34, C.txt, 2.6);
+  } else if (r.t === 'cycle') {
+    const cur = r.opts.find(o => o[0] === S[r.k]);
+    btn(p, {id, x:650, y:y + 2, w:312, h:68, onTap:() => cycleVal(r)});
+    txt(c, cur ? cur[1] : String(S[r.k]), 806, cy, 29, C.txt, 'center', '600', 280);
+  } else if (r.t === 'toggle') {
+    btn(p, {id, x:772, y:y + 2, w:190, h:68, active:!!S[r.k], onTap:() => { S[r.k] = !S[r.k]; afterSet(r.k); }});
+    txt(c, S[r.k] ? 'Activado' : 'Apagado', 867, cy, 27, C.txt, 'center', '600');
+  } else if (r.t === 'action') {
+    btn(p, {id, x:700, y:y + 2, w:262, h:68, dwell:false, onTap:r.run});
+    txt(c, r.btn, 831, cy, 28, C.txt, 'center', '600');
+  } else if (r.t === 'info') txt(c, r.value, 962, cy, 30, C.sub, 'right');
+}
+
+function drawWin(p, c) {
+  panelBg(p);
+  const v = state.view;
+  if (v === 'home') {
+    header(p, 'Inicio', false);
+    const items = [
+      ['videos', 'video', 'Videos', 'Archivo o enlace'], ['youtube', 'globe', 'YouTube', 'Modo cine'],
+      ['pc', 'monitor', 'Escritorio', 'Tu PC en el visor'], ['env', 'landscape', 'Entornos', 'Cambiar el fondo'],
+      ['settings', 'gear', 'Ajustes', 'Lente y controles'], ['help', 'help', 'Ayuda', 'Cómo se usa']];
+    items.forEach((it, i) => tile(p, {id:'t:' + it[0], x:48 + (i % 3) * 319, y:128 + ((i / 3) | 0) * 236, w:290, h:210, icon:it[1], label:it[2], sub:it[3], onTap:() => go(it[0])}));
+    txt(c, 'Tocá para elegir  ·  Mantené presionado para recentrar', 512, 610, 25, C.sub, 'center');
+  } else if (v === 'videos') {
+    header(p, 'Videos', true);
+    let y = 124;
+    if (state.source && state.source !== 'pattern' && usingVideo) {
+      btn(p, {id:'resume', x:48, y, w:928, h:72, r:36, active:true, onTap:() => { go('player'); video.play().catch(() => {}); }});
+      icon(c, 'play', 100, y + 36, 36, '#fff', 2); txt(c, 'Volver a: ' + state.name, 140, y + 36, 29, '#fff', 'left', '600', 800);
+      y += 88;
+    }
+    const caps = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !/Android|iPhone|iPad/i.test(navigator.userAgent);
+    const tl = [
+      ['file', 'video', 'Archivo', 'Del teléfono', () => $('file').click(), false],
+      ['url', 'globe', 'Enlace', '.mp4 o .webm', () => askUrl(), false],
+      ['pat', 'grid', 'Patrón', 'Para calibrar', () => showPattern(), false],
+      ['scr', 'monitor', 'Pantalla', caps ? 'De esta PC' : 'Solo en PC', () => captureScreen(), !caps]];
+    tl.forEach((t, i) => tile(p, {id:'v:' + t[0], x:48 + i * 238, y, w:214, h:190, icon:t[1], label:t[2], sub:t[3], disabled:t[5], onTap:t[4]}));
+    y += 214;
+    const rows = REC.url.slice(0, state.source && usingVideo ? 2 : 3);
+    if (rows.length) {
+      txt(c, 'Enlaces recientes', 48, y + 14, 27, C.sub, 'left', '600'); y += 40;
+      rows.forEach((u, i) => { btn(p, {id:'rec' + i, x:48, y:y + i * 62, w:928, h:54, r:27, onTap:() => { loadSrc(u, 'url', u); }}); txt(c, u, 82, y + i * 62 + 27, 25, C.txt, 'left', '500', 860); });
+    }
+  } else if (v === 'youtube') {
+    header(p, 'YouTube', true);
+    let y = wrap(c, 'Pegá el enlace de un video y se ve en modo cine: pantalla fija, un video por ojo.', 48, 150, 920, 40, 30, C.txt);
+    y = wrap(c, 'Toque: pausa  ·  Doble toque: +10 s  ·  Mantener: salir', 48, y + 4, 920, 40, 28, C.sub);
+    btn(p, {id:'ytpaste', x:48, y:y + 14, w:928, h:92, r:46, active:true, onTap:() => askYT()});
+    icon(c, 'globe', 120, y + 60, 46, '#fff', 2); txt(c, 'Pegar enlace de YouTube', 170, y + 60, 36, '#fff', 'left', '700');
+    let ry = y + 150;
+    if (REC.yt.length) {
+      txt(c, 'Recientes', 48, ry - 18, 27, C.sub, 'left', '600');
+      REC.yt.forEach((id, i) => { btn(p, {id:'yr' + i, x:48, y:ry + i * 58, w:928, h:50, r:25, onTap:() => openCine(id)}); txt(c, 'youtu.be/' + id, 82, ry + i * 58 + 25, 25, C.txt, 'left', '500', 860); });
+    }
+  } else if (v === 'pc') {
+    header(p, 'Escritorio', true);
+    const caps = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !/Android|iPhone|iPad/i.test(navigator.userAgent);
+    let y = wrap(c, 'Si abrís esta página en la PC, podés capturar una pantalla o ventana y verla en la pantalla virtual.', 48, 150, 920, 40, 30, C.txt);
+    y = wrap(c, 'La conexión directa PC → teléfono todavía no está lista.', 48, y + 6, 920, 40, 28, C.sub);
+    btn(p, {id:'pccap', x:48, y:y + 20, w:928, h:92, r:46, active:caps, disabled:!caps, onTap:() => captureScreen()});
+    icon(c, 'monitor', 120, y + 66, 46, caps ? '#fff' : 'rgba(255,255,255,0.4)', 2);
+    txt(c, caps ? 'Capturar pantalla' : 'Capturar pantalla (solo disponible en PC)', 170, y + 66, 34, caps ? '#fff' : 'rgba(255,255,255,0.4)', 'left', '700', 780);
+  } else if (v === 'env') {
+    header(p, 'Entornos', true);
+    ENVS.forEach((e, i) => {
+      const x = 48 + i * 238, y = 140, w = 214, h = 330;
+      btn(p, {id:'e' + i, x, y, w, h, r:34, active:S.env === i, onTap:() => { S.env = i; save(); dirtyAll(); }});
+      const g = c.createLinearGradient(0, y + 20, 0, y + 200);
+      const rgb = a => 'rgb(' + a.map(v2 => Math.round(Math.min(1, v2) * 255)).join(',') + ')';
+      if (e.black) { g.addColorStop(0, '#000'); g.addColorStop(1, '#000'); } else { g.addColorStop(0, rgb(e.zen)); g.addColorStop(0.8, rgb(e.hor)); g.addColorStop(1, rgb(e.flo)); }
+      rr(c, x + 16, y + 18, w - 32, 200, 22); c.fillStyle = g; c.fill();
+      txt(c, e.n, x + w / 2, y + 262, 34, C.txt, 'center', '700');
+      txt(c, e.black ? 'Ahorra batería' : (S.env === i ? 'En uso' : 'Tocar para usar'), x + w / 2, y + 302, 23, C.sub, 'center');
+    });
+  } else if (v === 'settings') {
+    header(p, 'Ajustes', true);
+    TABS.forEach((t, i) => {
+      btn(p, {id:'tab:' + t.k, x:40, y:130 + i * 88, w:262, h:74, r:37, active:state.tab === t.k, onTap:() => { state.tab = t.k; }});
+      txt(c, t.label, 171, 130 + i * 88 + 37, 31, C.txt, 'center', '600', 230);
+    });
+    (SET[state.tab] || []).forEach((r, i) => drawRow(p, r, i));
+  } else if (v === 'help') {
+    header(p, 'Ayuda', true);
+    let y = 150;
+    ['El punto del centro es tu cursor: mirá un botón para marcarlo.',
+     'Tocá la pantalla del teléfono (o el botón del visor) para elegir.',
+     'Mantené presionado para recentrar y volver al inicio.',
+     'Sin botón en el visor: activá «Elegir con la mirada» en Ajustes → Controles.',
+     'Para calibrar la lente usá Videos → Patrón: las líneas deben verse rectas.'].forEach(s => { y = wrap(c, '•  ' + s, 48, y, 920, 38, 29, C.txt) + 8; });
+  }
+}
+
+/* ---------- Barra inferior (dock) ---------- */
+function drawDock(p, c) {
+  rr(c, 16, 76, 992, 108, 54); c.fillStyle = C.bg; c.fill(); c.lineWidth = 3; c.strokeStyle = C.edge; c.stroke();
+  const cy = 130, s = 84;
+  function db(id, x, ic, label, active, onTap) {
+    btn(p, {id, x, y:cy - s / 2, w:s, h:s, fill:active ? 'rgba(255,255,255,0.24)' : null, onTap});
+    icon(c, ic, x + s / 2, cy, 44, C.txt, 2.2);
+    if (p.hover === id) {
+      font(c, 32, '600'); const w = c.measureText(label).width + 44, tx = clamp(x + s / 2 - w / 2, 10, 1014 - w);
+      rr(c, tx, 10, w, 52, 26); c.fillStyle = 'rgba(8,10,14,0.96)'; c.fill();
+      txt(c, label, tx + w / 2, 36, 32, C.txt, 'center', '600');
+    }
+  }
+  const v = state.view;
+  db('d:home', 44, 'grid', 'Inicio', v === 'home', () => go('home'));
+  db('d:videos', 156, 'video', 'Videos', v === 'videos' || v === 'player', () => go('videos'));
+  db('d:youtube', 268, 'globe', 'YouTube', v === 'youtube', () => go('youtube'));
+  db('d:pc', 380, 'monitor', 'Escritorio', v === 'pc', () => go('pc'));
+  c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(497, 100, 3, 60);
+  db('d:set', 520, 'gear', 'Ajustes', v === 'settings', () => go('settings'));
+  btn(p, {id:'d:qs', x:652, y:cy - s / 2, w:340, h:s, active:state.qsOpen, onTap:() => { state.qsOpen = !state.qsOpen; }});
+  txt(c, timeStr(), 690, cy, 38, C.txt, 'left', '700');
+  icon(c, 'wifi', 850, cy, 38, navigator.onLine === false ? 'rgba(255,255,255,0.35)' : C.txt, 2);
+  icon(c, 'battery', 925, cy, 50, C.txt, 2);
+}
+
+/* ---------- Ajustes rápidos ---------- */
+function drawQS(p, c) {
+  panelBg(p, 50);
+  txt(c, timeStr(), 40, 62, 76, C.txt, 'left', '700');
+  txt(c, dateStr(), 42, 120, 27, C.sub, 'left', '500', 440);
+  icon(c, 'wifi', 510, 56, 42, navigator.onLine === false ? 'rgba(255,255,255,0.35)' : C.txt, 2);
+  icon(c, 'battery', 590, 56, 54, C.txt, 2);
+  txt(c, batLevel == null ? '—' : Math.round(batLevel * 100) + '%', 730, 56, 28, C.txt, 'right', '600');
+  txt(c, navigator.onLine === false ? 'Sin conexión' : 'En línea', 728, 100, 22, C.sub, 'right');
+  function slider(y, ic, key, min, id) {
+    icon(c, ic, 54, y + 32, 40, C.txt, 2);
+    btn(p, {id:id + '-', x:100, y, w:64, h:64, onTap:() => { S[key] = clamp(+(S[key] - 0.1).toFixed(2), min, 1); afterSet(key); }}); icon(c, 'minus', 132, y + 32, 30, C.txt, 2.6);
+    const bx = 190, bw = 360, f = (S[key] - min) / (1 - min);
+    rr(c, bx, y + 25, bw, 14, 7); c.fillStyle = 'rgba(255,255,255,0.2)'; c.fill();
+    rr(c, bx, y + 25, Math.max(14, bw * f), 14, 7); c.fillStyle = C.acc; c.fill();
+    btn(p, {id:id + '+', x:580, y, w:64, h:64, onTap:() => { S[key] = clamp(+(S[key] + 0.1).toFixed(2), min, 1); afterSet(key); }}); icon(c, 'plus', 612, y + 32, 30, C.txt, 2.6);
+    txt(c, Math.round(S[key] * 100) + '%', 724, y + 32, 26, C.txt, 'right', '600');
+  }
+  slider(168, 'sun', 'bright', 0.2, 'br');
+  slider(244, 'vol2', 'vol', 0, 'vo');
+  const tl = [
+    ['q:rec', 'recenter', 'Recentrar', false, () => { recenter(true); state.qsOpen = false; toast('Recentrado', 1500); }],
+    ['q:gaze', 'eye', 'Mirada', S.gaze, () => { S.gaze = !S.gaze; afterSet('gaze'); }],
+    ['q:vr', 'visor', '2 ojos', S.vr, () => { S.vr = !S.vr; afterSet('vr'); }],
+    ['q:env', 'landscape', ENVS[S.env].n, false, () => { S.env = (S.env + 1) % ENVS.length; save(); dirtyAll(); }],
+    ['q:exit', 'power', 'Salir', false, () => exitVR()]];
+  tl.forEach((t, i) => {
+    const x = 32 + i * 144, y = 330, w = 128, h = 148;
+    btn(p, {id:t[0], x, y, w, h, r:30, active:t[3], dwell:t[0] === 'q:exit' ? false : undefined, onTap:t[4]});
+    icon(c, t[1], x + w / 2, y + 56, 52, C.txt, 2);
+    txt(c, t[2], x + w / 2, y + 116, 24, C.txt, 'center', '600', w - 10);
+  });
+}
+
+/* ---------- Controles del reproductor ---------- */
+function drawCtrl(p, c) {
+  panelBg(p, 56);
+  const full = state.source === 'file' || state.source === 'url';
+  const dur = video.duration, cur = video.currentTime || 0;
+  if (full) {
+    const bx = 150, bw = 724, f = isFinite(dur) && dur > 0 ? clamp(cur / dur, 0, 1) : 0;
+    txt(c, fmtT(cur), 130, 48, 26, C.sub, 'right'); txt(c, isFinite(dur) ? fmtT(dur) : '--:--', 894, 48, 26, C.sub, 'left');
+    btn(p, {id:'seek', x:bx, y:14, w:bw, h:68, r:20, fill:'rgba(255,255,255,0.05)', onTap:rx => { if (isFinite(dur)) { video.currentTime = clamp(rx / bw, 0, 1) * dur; vdirty = true; } }});
+    rr(c, bx, 40, bw, 16, 8); c.fillStyle = 'rgba(255,255,255,0.22)'; c.fill();
+    rr(c, bx, 40, Math.max(16, bw * f), 16, 8); c.fillStyle = C.acc; c.fill();
+    c.beginPath(); c.arc(bx + bw * f, 48, 14, 0, 7); c.fillStyle = '#fff'; c.fill();
+  } else txt(c, state.name || '', 512, 48, 28, C.sub, 'center', '600', 800);
+  const cy = 170;
+  btn(p, {id:'c:back', x:40, y:cy - 48, w:96, h:96, onTap:() => go('videos')}); icon(c, 'back', 88, cy, 48, C.txt, 2.6);
+  const ml = {mono:'2D', sbs:'3D lado a lado', tb:'3D arriba/abajo'}[S.mode];
+  btn(p, {id:'c:mode', x:160, y:cy - 38, w:220, h:76, r:38, active:S.mode !== 'mono', onTap:() => { S.mode = S.mode === 'mono' ? 'sbs' : S.mode === 'sbs' ? 'tb' : 'mono'; meshDirty = true; save(); }});
+  txt(c, ml, 270, cy, 23, C.txt, 'center', '700', 200);
+  if (full || state.source === 'stream') {
+    if (full) { btn(p, {id:'c:m10', x:426, y:cy - 44, w:88, h:88, onTap:() => { video.currentTime = Math.max(0, video.currentTime - 10); vdirty = true; }}); icon(c, 'back10', 470, cy, 52, C.txt, 2); }
+    btn(p, {id:'c:play', x:530, y:cy - 60, w:120, h:120, active:true, onTap:() => { video.paused ? video.play().catch(() => {}) : video.pause(); }});
+    icon(c, video.paused ? 'play' : 'pause', 590 + (video.paused ? 3 : 0), cy, 60, '#fff', 2);
+    if (full) { btn(p, {id:'c:p10', x:666, y:cy - 44, w:88, h:88, onTap:() => { video.currentTime = Math.min(isFinite(dur) ? dur : 1e9, video.currentTime + 10); vdirty = true; }}); icon(c, 'fwd10', 710, cy, 52, C.txt, 2); }
+  }
+  btn(p, {id:'c:v1', x:786, y:cy - 38, w:76, h:76, onTap:() => { S.vol = clamp(+(S.vol - 0.2).toFixed(2), 0, 1); afterSet('vol'); }}); icon(c, 'vol1', 824, cy, 40, C.txt, 2);
+  btn(p, {id:'c:v2', x:878, y:cy - 38, w:76, h:76, onTap:() => { S.vol = clamp(+(S.vol + 0.2).toFixed(2), 0, 1); afterSet('vol'); }}); icon(c, 'vol2', 916, cy, 40, C.txt, 2);
+}
+
+function drawToast(p, c) {
+  rr(c, 4, 4, p.tw - 8, p.th - 8, 52); c.fillStyle = 'rgba(14,16,20,0.96)'; c.fill(); c.lineWidth = 3; c.strokeStyle = C.edge; c.stroke();
+  font(c, 30, '600'); const words = state.toastText.split(' '); let l1 = '', l2 = '';
+  words.forEach(w => { if (!l2 && c.measureText((l1 ? l1 + ' ' : '') + w).width < 680) l1 += (l1 ? ' ' : '') + w; else l2 += (l2 ? ' ' : '') + w; });
+  if (l2) { txt(c, l1, p.tw / 2, 44, 30, C.txt, 'center', '600', 700); txt(c, l2, p.tw / 2, 86, 30, C.txt, 'center', '600', 700); }
+  else txt(c, l1, p.tw / 2, 64, 32, C.txt, 'center', '600', 700);
+}
+
+/* Crear los paneles (orden = orden de dibujo) */
+mkPanel({id:'win',   cw:1024, ch:1024, tw:1024, th:640, pitch:6,   dist:2.4, w:2.8, h:1.75,    draw:drawWin});
+mkPanel({id:'ctrl',  cw:1024, ch:256,  tw:1024, th:256, pitch:-30, dist:3.5, w:2.4, h:0.6,     draw:drawCtrl});
+mkPanel({id:'dock',  cw:1024, ch:256,  tw:1024, th:192, pitch:-27, dist:2.1, w:2.3, h:0.43125, draw:drawDock});
+mkPanel({id:'qs',    cw:1024, ch:512,  tw:768,  th:512, pitch:-3,  dist:1.9, w:1.8, h:1.2,     draw:drawQS});
+mkPanel({id:'toast', cw:1024, ch:128,  tw:768,  th:128, pitch:-13, dist:1.9, w:1.8, h:0.3,     draw:drawToast, interactive:false});
+
+/* ====================== Navegación y acciones ====================== */
+function go(v) {
+  const prev = state.view;
+  state.view = v; state.qsOpen = false;
+  if (v === 'player') { state.ctrlOn = true; state.ctrlUntil = performance.now() + 6000; }
+  else if (prev === 'player' && usingVideo && !video.paused) video.pause();
+  dirtyAll();
+}
+function toast(t, ms) {
+  if (!state.started) { showMsg(t); return; }
+  state.toastText = t; state.toastUntil = performance.now() + (ms || 3500); P.toast.dirty = true;
+}
+function askUrl() {
+  const u = (window.prompt('Pegá el enlace directo de un video (.mp4 o .webm)', '') || '').trim();
+  if (u) { pushRec('url', u); loadSrc(u, 'url', u); }
+}
+function askYT() {
+  const s = window.prompt('Pegá el enlace de YouTube', '');
+  if (s == null || !s.trim()) return;
+  const id = ytId(s);
+  if (!id) { toast('Ese enlace no parece de YouTube.', 3500); return; }
+  openCine(id);
+}
+function captureScreen() {
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia)) { toast('Este navegador no puede capturar la pantalla.'); return; }
+  navigator.mediaDevices.getDisplayMedia({video:true, audio:true}).then(s => loadSrc(s, 'stream', 'Pantalla de la PC')).catch(() => toast('No se pudo capturar la pantalla.'));
+}
+
+/* ====================== Video ====================== */
+function releaseVideo() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+  try { video.pause(); } catch (e) {}
+}
+function loadSrc(src, kind, name) {
+  releaseVideo(); usingVideo = false; state.source = kind; state.name = name || ''; state.loading = true;
+  if (kind === 'stream') { video.removeAttribute('src'); video.srcObject = src; stream = src; }
+  else {
+    video.srcObject = null;
+    if (/^https?:/i.test(src)) video.crossOrigin = 'anonymous'; else video.removeAttribute('crossorigin');
+    video.src = src; if (kind === 'file') blobUrl = src;
+  }
+  video.volume = S.vol; video.play().catch(() => {});
+  toast('Cargando…', 2500);
+}
+$('file').onchange = e => { const f = e.target.files[0]; if (f) loadSrc(URL.createObjectURL(f), 'file', f.name); e.target.value = ''; };
+video.addEventListener('loadeddata', () => {
+  vdirty = true;
+  if (state.loading) {
+    state.loading = false; usingVideo = true; meshDirty = true;
+    gl.bindTexture(gl.TEXTURE_2D, texScr);
+    go('player'); video.play().catch(() => {});
+  }
+});
+video.addEventListener('error', () => {
+  if (state.loading || usingVideo) {
+    state.loading = false; usingVideo = false;
+    toast('No se pudo reproducir ese video (formato, permisos o servidor).', 5000);
+    if (state.view === 'player') go('videos');
+  }
+});
+['play', 'pause', 'seeked', 'ended'].forEach(ev => video.addEventListener(ev, () => { vdirty = true; P.ctrl.dirty = true; if (ev === 'ended') { state.ctrlOn = true; } }));
+function updateVideoTex() {
+  if (!usingVideo) return;
+  if (!hasVFC && !video.paused) vdirty = true;
+  if (vdirty && video.readyState >= 2) {
+    vdirty = false; gl.bindTexture(gl.TEXTURE_2D, texScr);
+    try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video); }
+    catch (e) { usingVideo = false; toast('Ese servidor no permite usar el video aquí (CORS). Descargalo y abrilo como archivo.', 6000); go('videos'); }
+  }
+}
+
+/* ====================== YouTube: modo cine ====================== */
+const cine = {el:$('cine'), L:null, R:null, active:false, sync:null, tapT:0, tapTimer:null};
+function ytId(s) {
+  s = (s || '').trim();
+  const m = s.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/|v\/)|youtube-nocookie\.com\/embed\/)([\w-]{11})/);
+  if (m) return m[1];
+  return /^[\w-]{11}$/.test(s) ? s : null;
+}
+function loadYT(cb) {
+  if (window.YT && window.YT.Player) { cb(); return; }
+  window.onYouTubeIframeAPIReady = () => cb();
+  if (!$('ytapi')) {
+    const s = document.createElement('script'); s.id = 'ytapi'; s.src = 'https://www.youtube.com/iframe_api';
+    s.onerror = () => { toast('No se pudo cargar YouTube. ¿Hay conexión a internet?', 5000); };
+    document.head.appendChild(s);
+  }
+}
+function layoutCine() {
+  const eyeW = S.vr ? innerWidth / 2 : innerWidth;
+  const fw = Math.min(eyeW * S.cine, innerHeight * 0.94 * 16 / 9), fh = fw * 9 / 16;
+  [$('cl'), $('cr')].forEach(f => { f.style.width = fw + 'px'; f.style.height = fh + 'px'; });
+}
+function openCine(id) {
+  pushRec('yt', id); toast('Abriendo YouTube…', 2500);
+  loadYT(() => {
+    if (cine.active) return;
+    cine.active = true; state.view = 'cine'; state.qsOpen = false;
+    cine.el.hidden = false; cine.el.classList.toggle('mono', !S.vr); layoutCine();
+    ['cl', 'cr'].forEach(k => { $(k).innerHTML = '<div></div>'; });
+    const mk = (host, mute) => new YT.Player(host.firstChild, {
+      videoId:id, width:'100%', height:'100%',
+      playerVars:{controls:0, playsinline:1, rel:0, modestbranding:1, iv_load_policy:3, disablekb:1, fs:0, autoplay:1, origin:location.origin},
+      events:{
+        onReady:e => { if (mute) e.target.mute(); else e.target.setVolume(Math.round(S.vol * 100)); e.target.playVideo(); },
+        onError:e => { const c = e.data; closeCine(); toast((c === 101 || c === 150) ? 'Ese video no permite verse fuera de YouTube.' : 'No se pudo reproducir ese video de YouTube.', 5000); },
+      },
+    });
+    cine.L = mk($('cl'), false); cine.R = S.vr ? mk($('cr'), true) : null;
+    document.querySelectorAll('.cinehint').forEach(h => { h.textContent = 'Toque: pausa  ·  Doble toque: +10 s  ·  Mantener: salir'; h.classList.remove('off'); });
+    setTimeout(() => document.querySelectorAll('.cinehint').forEach(h => h.classList.add('off')), 6000);
+    clearInterval(cine.sync);
+    cine.sync = setInterval(() => {   // el ojo derecho sigue al izquierdo
+      const L = cine.L, R = cine.R; if (!L || !R || !L.getPlayerState || !R.getPlayerState) return;
+      try {
+        const sl = L.getPlayerState(), sr = R.getPlayerState();
+        if (sl === 1) { if (sr !== 1 && sr !== 3) R.playVideo(); if (Math.abs(L.getCurrentTime() - R.getCurrentTime()) > 0.35) R.seekTo(L.getCurrentTime() + 0.15, true); }
+        else if ((sl === 2 || sl === 0) && sr === 1) R.pauseVideo();
+      } catch (e) {}
+    }, 400);
+  });
+}
+function closeCine() {
+  clearInterval(cine.sync); cine.sync = null;
+  [cine.L, cine.R].forEach(p => { try { p && p.destroy(); } catch (e) {} });
+  cine.L = cine.R = null; cine.active = false; cine.el.hidden = true;
+  $('cl').innerHTML = ''; $('cr').innerHTML = '';
+  go('youtube');
+}
+function cineToggle() {
+  const L = cine.L, R = cine.R; if (!L || !L.getPlayerState) return;
+  try { if (L.getPlayerState() === 1) { L.pauseVideo(); R && R.pauseVideo(); } else { L.playVideo(); R && R.playVideo(); } } catch (e) {}
+}
+function cineSeek(dt) {
+  const L = cine.L, R = cine.R; if (!L || !L.getCurrentTime) return;
+  try { const t = L.getCurrentTime() + dt; L.seekTo(t, true); R && R.seekTo(t, true); } catch (e) {}
+}
+function cineTap() {
+  const n = performance.now();
+  if (n - cine.tapT < 350) { clearTimeout(cine.tapTimer); cine.tapT = 0; cineSeek(10); }
+  else { cine.tapT = n; cine.tapTimer = setTimeout(() => { cine.tapT = 0; cineToggle(); }, 360); }
+}
+
+/* ====================== Selección con el cursor de mirada ====================== */
+let hit = null, dwellKey = null, dwellT0 = 0, dwellDone = false, dwellProg = 0;
+function pick(f) {
+  let best = null;
+  for (const p of PANELS) {
+    if (!p.visible || !p.interactive) continue;
+    const L = p.L, fd = f[0]*L.dir[0] + f[1]*L.dir[1] + f[2]*L.dir[2];
+    if (fd < 0.05) continue;
+    const t = L.len / fd, H = [f[0]*t - L.C[0], f[1]*t - L.C[1], f[2]*t - L.C[2]];
+    const lx = H[0]*L.r[0] + H[1]*L.r[1] + H[2]*L.r[2], ly = H[0]*L.u[0] + H[1]*L.u[1] + H[2]*L.u[2];
+    if (Math.abs(lx) > p.w / 2 || Math.abs(ly) > p.h / 2) continue;
+    if (best && best.t < t) continue;
+    const px = (lx / p.w + 0.5) * p.tw, py = (0.5 - ly / p.h) * p.th;
+    let region = null;
+    for (let i = p.regions.length - 1; i >= 0; i--) {
+      const r = p.regions[i];
+      if (px >= r.x - 4 && px <= r.x + r.w + 4 && py >= r.y - 4 && py <= r.y + r.h + 4) { region = r; break; }
+    }
+    best = {p, t, px, py, region};
+  }
+  return best;
+}
+function activate(h) {
+  const r = h.region;
+  try { r.onTap && r.onTap(h.px - r.x, h.py - r.y, r); } catch (e) { console.error(e); }
+  dirtyAll();
+}
+function doTap() {
+  if (state.view === 'cine') { cineTap(); return; }
+  if (!state.started) return;
+  const h = hit;
+  if (state.qsOpen && !(h && h.p === P.qs)) { state.qsOpen = false; dirtyAll(); return; }
+  if (h && h.region) { activate(h); return; }
+  if (state.view === 'player') { state.ctrlOn = !state.ctrlOn; state.ctrlUntil = performance.now() + 6000; dirtyAll(); }
+}
+function longPress() {
+  if (state.view === 'cine') { closeCine(); return; }
+  if (!state.started) return;
+  recenter(true);
+  if (state.view !== 'home') go('home'); else { state.qsOpen = false; dirtyAll(); }
+  toast('Recentrado', 1500);
+}
+function updateUI(now, f) {
+  hit = state.started ? pick(f) : null;
+  for (const p of PANELS) {
+    const hv = (p.visible && hit && hit.p === p && hit.region) ? hit.region.id : null;
+    if (p.hover !== hv) { p.hover = hv; p.dirty = true; }
+  }
+  dwellProg = 0;
+  if (S.gaze && hit && hit.region && hit.region.dwell !== false) {
+    const key = hit.p.id + ':' + hit.region.id;
+    if (key !== dwellKey) { dwellKey = key; dwellT0 = now; dwellDone = false; }
+    if (!dwellDone) {
+      dwellProg = clamp((now - dwellT0) / (S.dwell * 1000), 0, 1);
+      if (dwellProg >= 1) { dwellDone = true; dwellProg = 0; doTap(); }
+    }
+  } else { dwellKey = null; dwellDone = false; }
+  if (state.view === 'player' && state.ctrlOn) {
+    if (hit && hit.p === P.ctrl) state.ctrlUntil = now + 5000;
+    else if (now > state.ctrlUntil && usingVideo && !video.paused) { state.ctrlOn = false; }
+  }
+}
+function syncVisibility(now) {
+  const v = state.view;
+  P.win.visible = v !== 'player' && v !== 'cine';
+  P.dock.visible = P.win.visible;
+  P.ctrl.visible = v === 'player' && state.ctrlOn;
+  P.qs.visible = state.qsOpen;
+  const tv = now < state.toastUntil;
+  if (tv !== P.toast.visible) { P.toast.visible = tv; P.toast.dirty = true; }
+}
+
+/* ====================== Dibujo por ojo ====================== */
+const curBuf = gl.createBuffer(), curIbo = gl.createBuffer();
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, curIbo);
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 0, 2, 3]), gl.STATIC_DRAW);
+function updateCursor(f) {
+  const dist = hit ? hit.t * 0.985 : 2.4;
+  let r = [-f[2], 0, f[0]]; const n = Math.hypot(r[0], r[2]);
+  r = n < 1e-4 ? [1, 0, 0] : [r[0]/n, 0, r[2]/n];
+  const u = [r[1]*f[2] - r[2]*f[1], r[2]*f[0] - r[0]*f[2], r[0]*f[1] - r[1]*f[0]];
+  const s = dist * 0.034, cx = f[0]*dist, cy = f[1]*dist, cz = f[2]*dist;
+  const cs = [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]], v = new Float32Array(20);
+  cs.forEach((k, i) => {
+    v[i*5]   = cx + (r[0]*k[0] + u[0]*k[1]) * s;
+    v[i*5+1] = cy + (r[1]*k[0] + u[1]*k[1]) * s;
+    v[i*5+2] = cz + (r[2]*k[0] + u[2]*k[1]) * s;
+    v[i*5+3] = k[2]; v[i*5+4] = k[3];
+  });
+  gl.bindBuffer(gl.ARRAY_BUFFER, curBuf); gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW);
+}
+function bindMesh(vbo, ibo) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+}
+function drawEye(vx, vw, vh, eye, q, f) {
+  gl.viewport(vx, 0, vw, vh); gl.scissor(vx, 0, vw, vh); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  const aspect = vw / vh, eyeX = eye * S.ipd / 2000, vr = S.vr;
+  const view = viewMat(q, eyeX), proj = projMat(PROJ_FOV, aspect);
+  const k1 = vr ? S.k1 : 0, k2 = vr ? S.k2 : 0, lx = vr ? -eye * S.lens : 0, edge = vr ? S.edge : TH;
+  const env = ENVS[S.env];
+  if (!env.black) {
+    const u = SK.u;
+    gl.disable(gl.BLEND); gl.useProgram(SK.p);
+    gl.uniform4f(u.uVP, vx, 0, vw, vh);
+    gl.uniformMatrix3fv(u.uM, false, [view[0], view[1], view[2], view[4], view[5], view[6], view[8], view[9], view[10]]);
+    gl.uniform3f(u.uOrg, eyeX * view[0], eyeX * view[4], eyeX * view[8]);
+    gl.uniform2f(u.uK, k1, k2); gl.uniform2f(u.uLens, lx, 0);
+    gl.uniform1f(u.uAsp, aspect); gl.uniform1f(u.uTH, TH); gl.uniform1f(u.uEdge, edge);
+    gl.uniform1f(u.uBright, S.bright * envDim); gl.uniform1f(u.uStars, env.stars);
+    gl.uniform3fv(u.uHor, env.hor); gl.uniform3fv(u.uZen, env.zen); gl.uniform3fv(u.uFlo, env.flo); gl.uniform3fv(u.uGrid, env.grid);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+    gl.enableVertexAttribArray(0); gl.disableVertexAttribArray(1);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  const u = Q.u;
+  gl.useProgram(Q.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.uniformMatrix4fv(u.uView, false, view); gl.uniformMatrix4fv(u.uProj, false, proj);
+  gl.uniform2f(u.uK, k1, k2); gl.uniform2f(u.uLens, lx, 0);
+  gl.uniform1f(u.uAsp, aspect); gl.uniform1f(u.uTH, TH); gl.uniform1f(u.uEdge, edge);
+  gl.uniform1f(u.uBright, S.bright); gl.uniform1i(u.uTex, 0); gl.uniform1f(u.uMode, 0); gl.uniform1f(u.uProg, 0);
+  gl.uniform4f(u.uTint, 1, 1, 1, 1);
+  gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.activeTexture(gl.TEXTURE0);
+  if (state.view === 'player' && f[2] < 0.5) {
+    gl.bindTexture(gl.TEXTURE_2D, texScr);
+    const r = uvRect(eye); gl.uniform4f(u.uRect, r[0], r[1], r[2], r[3]);
+    bindMesh(scrBuf, scrIbo); gl.drawElements(gl.TRIANGLES, scrCount, gl.UNSIGNED_SHORT, 0);
+  }
+  gl.uniform4f(u.uRect, 1, 1, 0, 0);
+  for (const p of PANELS) {
+    if (!p.visible) continue;
+    const L = p.L; if (f[0]*L.dir[0] + f[1]*L.dir[1] + f[2]*L.dir[2] < -0.3) continue;
+    gl.bindTexture(gl.TEXTURE_2D, p.tex); gl.uniform4f(u.uTint, 1, 1, 1, p.alpha);
+    bindMesh(p.vbo, p.ibo); gl.drawElements(gl.TRIANGLES, p.icount, gl.UNSIGNED_SHORT, 0);
+  }
+  gl.uniform1f(u.uMode, 2); gl.uniform1f(u.uProg, dwellProg);
+  bindMesh(curBuf, curIbo); gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+}
+
+let lastCtrl = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!state.started || state.view === 'cine') return;
+  const ar = currentAR();
+  if (meshDirty || Math.abs(ar - lastAR) > 1e-3) { buildScreen(ar); placeCtrl(ar); }
+  updateVideoTex();
+  const q = headQuat(now), f = vrot(q, [0, 0, -1]);
+  syncVisibility(now);
+  for (const p of PANELS) if (p.visible && p.dirty) redraw(p);
+  updateUI(now, f);
+  syncVisibility(now);
+  for (const p of PANELS) if (p.visible && p.dirty) redraw(p);
+  if (P.ctrl.visible && usingVideo && !video.paused && now - lastCtrl > 250) { P.ctrl.dirty = true; lastCtrl = now; }
+  envDim += ((state.view === 'player' ? 0.15 : 1) - envDim) * 0.08;
+  updateCursor(f);
+  const W = canvas.width, H = canvas.height;
+  if (S.vr) { drawEye(0, W >> 1, H, -1, q, f); drawEye(W >> 1, W - (W >> 1), H, 1, q, f); }
+  else drawEye(0, W, H, 0, q, f);
+}
+
+/* ====================== Entrada ====================== */
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.max(2, Math.round(innerWidth * dpr * S.quality));
+  canvas.height = Math.max(2, Math.round(innerHeight * dpr * S.quality));
+  layoutCine();
+}
+let pd = null, lpTimer = null, lpFired = false;
+canvas.addEventListener('pointerdown', e => {
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  pd = {x:e.clientX, y:e.clientY, lx:e.clientX, ly:e.clientY, moved:false}; lpFired = false;
+  clearTimeout(lpTimer); lpTimer = setTimeout(() => { if (pd && !pd.moved) { lpFired = true; longPress(); } }, 650);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!pd) return;
+  const dx = e.clientX - pd.lx, dy = e.clientY - pd.ly; pd.lx = e.clientX; pd.ly = e.clientY;
+  if (Math.hypot(e.clientX - pd.x, e.clientY - pd.y) > 14) { pd.moved = true; clearTimeout(lpTimer); }
+  if (pd.moved && !sensorOk) { yaw += dx * 0.005; pitch = clamp(pitch + dy * 0.005, -1.5, 1.5); }
+});
+canvas.addEventListener('pointerup', () => { clearTimeout(lpTimer); if (!pd) return; const d = pd; pd = null; if (d.moved || lpFired) return; doTap(); });
+canvas.addEventListener('pointercancel', () => { clearTimeout(lpTimer); pd = null; });
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); doTap(); }
+  else if (e.key === 'r' || e.key === 'R') recenter(true);
+  else if (e.key === 'h' || e.key === 'H') { if (state.view === 'cine') closeCine(); else go('home'); }
+  else if (e.key === 'm' || e.key === 'M') { state.qsOpen = !state.qsOpen; dirtyAll(); }
+});
+addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('resize', resize);
+addEventListener('orientationchange', () => setTimeout(resize, 200));
+document.addEventListener('fullscreenchange', () => setTimeout(resize, 100));
+
+let wake = null;
+async function enterVR() {
+  if (!glReady) { showMsg('No se pudo iniciar WebGL en este navegador.'); return; }
+  S.vr = $('vr').checked; save();
+  await enableSensors();
+  try { await document.documentElement.requestFullscreen({navigationUI:'hide'}); } catch (e) {}
+  try { await screen.orientation.lock('landscape'); } catch (e) {}
+  try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  $('start').hidden = true; state.started = true; showMsg(''); resize();
+  if (state.view === 'cine') state.view = 'youtube';
+  go(state.view === 'player' ? 'player' : 'home');
+  setTimeout(() => recenter(false), 400);
+  setTimeout(() => { if (!sensorOk && 'ontouchstart' in window) toast('No llegan datos del giroscopio. Abrí la página por HTTPS y permití «Sensores de movimiento». Podés mirar arrastrando el dedo.', 7000); }, 2500);
+}
+function exitVR() {
+  if (cine.active) closeCine();
+  try { video.pause(); } catch (e) {}
+  state.started = false; state.qsOpen = false;
+  try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+  $('start').hidden = false;
+}
+document.addEventListener('visibilitychange', async () => {
+  if (!document.hidden && state.started) { try { wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+});
+
+/* Estado del sistema y diagnóstico */
+if (navigator.getBattery) navigator.getBattery().then(b => { const u = () => { batLevel = b.level; P.dock.dirty = P.qs.dirty = true; }; u(); b.addEventListener('levelchange', u); }).catch(() => {});
+setInterval(() => { P.dock.dirty = true; P.qs.dirty = true; }, 20000);
+function updateStatus() {
+  $('status').textContent = 'Página segura (HTTPS): ' + (window.isSecureContext ? 'sí' : 'NO, los sensores no van a funcionar') +
+    ' · Giroscopio: ' + (sensorOk ? 'funcionando' : 'sin datos todavía');
+  const now = performance.now(), el = now - dbg.t0;
+  if (el >= 1000) {
+    const k = 1000 / el;
+    dbg.rate = {ori:Math.round(dbg.ori * k), abs:Math.round(dbg.abs * k), mot:Math.round(dbg.mot * k)};
+    dbg.ori = dbg.abs = dbg.mot = 0; dbg.t0 = now;
+  }
+  const fx = (v, n) => (v == null ? '—' : (+v).toFixed(n == null ? 1 : n));
+  const o = dbg.o, a = dbg.a, rr2 = dbg.rr, ac = dbg.acc;
+  const gyro = !!(rr2 && (rr2.alpha != null || rr2.beta != null || rr2.gamma != null));
+  $('debug').textContent =
+    'deviceorientation: ' + dbg.rate.ori + ' ev/s' + (o ? '  α=' + fx(o.a) + ' β=' + fx(o.b) + ' γ=' + fx(o.g) : '') + '\n' +
+    'orientación absoluta: ' + dbg.rate.abs + ' ev/s' + (a ? '  α=' + fx(a.a) + ' β=' + fx(a.b) + ' γ=' + fx(a.g) : '') + '\n' +
+    'devicemotion: ' + dbg.rate.mot + ' ev/s · giroscopio: ' + (gyro ? 'SÍ' : 'NO') + '\n' +
+    'acelerómetro: ' + (ac ? fx(ac.x, 2) + ', ' + fx(ac.y, 2) + ', ' + fx(ac.z, 2) : '—') + '\n' +
+    'sensor en uso: ' + (!sensorOk ? '—' : (activeOri() === oriAbs ? 'absoluto' : 'relativo')) + ' · pantalla: ' + screenAngle() + '° · giro corregido: ' + Math.round(rollFix / D) + '°';
+}
+setInterval(updateStatus, 700); updateStatus();
+
+// Gancho de pruebas (no se usa en la app)
+window.__cbl = {S, state, P, go, doTap, showPattern, toast, recenter, openCine, closeCine, ytId, get hit() { return hit; }, get sensorOk() { return sensorOk; }};
+
+resize();
+buildScreen(16 / 9); placeCtrl(16 / 9);
+requestAnimationFrame(frame);
+if (!(typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')) enableSensors();
+})();
+</script>
+</body>
+</html>
