@@ -283,7 +283,7 @@
       const vrStatus = document.getElementById("vrStatus");
       const hintText = document.getElementById("hintText");
       const toast = document.getElementById("toast");
-      const state = { yaw: 0, pitch: -.06, targetYaw: 0, targetPitch: -.06, gyro: false, gyroListener: false, gyroReference: null, active: false, dragging: false, lastX: 0, lastY: 0, lastInteraction: 0 };
+      const state = { targetYaw: 0, targetPitch: -.06, orientation: [0, 0, 0, 1], targetOrientation: [0, 0, 0, 1], gyro: false, gyroListener: false, gyroReference: null, active: false, dragging: false, lastX: 0, lastY: 0, lastInteraction: 0 };
       let toastTimer;
       let hideControlsTimer;
 
@@ -313,16 +313,21 @@
         }
       }
 
-      function rotate(point, yaw, pitch) {
-        const cy = Math.cos(yaw), sy = Math.sin(yaw);
-        const cp = Math.cos(pitch), sp = Math.sin(pitch);
-        const x = point.x * cy - point.z * sy;
-        const z = point.x * sy + point.z * cy;
-        return { x, y: point.y * cp + z * sp, z: -point.y * sp + z * cp };
+      function rotate(point, orientation) {
+        const x = -orientation[0], y = -orientation[1], z = -orientation[2], w = orientation[3];
+        const tx = 2 * (y * point.z - z * point.y);
+        const ty = 2 * (z * point.x - x * point.z);
+        const tz = 2 * (x * point.y - y * point.x);
+        return {
+          x: point.x + w * tx + y * tz - z * ty,
+          y: point.y + w * ty + z * tx - x * tz,
+          z: point.z + w * tz + x * ty - y * tx
+        };
       }
 
-      function project(point, yaw, pitch, cx, cy, focal, eyeShift) {
-        const p = rotate({ x: point.x - eyeShift, y: point.y, z: point.z }, yaw, pitch);
+      function project(point, orientation, cx, cy, focal, eyeShift) {
+        const p = rotate(point, orientation);
+        p.x -= eyeShift;
         const depth = -p.z;
         if (depth <= .25) return null;
         return { x: cx + p.x * focal / depth, y: cy - p.y * focal / depth, scale: focal / depth, depth };
@@ -337,8 +342,7 @@
         ctx.fillRect(0, 0, w, h);
         const half = stereo ? w / 2 : w;
         const eyeSpacing = stereo ? .055 : 0;
-        const pitch = Math.max(-1.2, Math.min(1.2, state.pitch));
-        const yaw = state.yaw;
+        const orientation = state.orientation;
 
         for (let eye = 0; eye < (stereo ? 2 : 1); eye++) {
           const offset = stereo ? eye * half : 0;
@@ -359,7 +363,7 @@
           ctx.fillRect(offset, 0, half, h);
 
           for (const star of stars) {
-            const p = project({ x: star.x * 30, y: star.y * 30, z: star.z * 30 }, yaw, pitch, cx, cy, focal, eyeShift);
+            const p = project({ x: star.x * 30, y: star.y * 30, z: star.z * 30 }, orientation, cx, cy, focal, eyeShift);
             if (!p || p.x < offset || p.x > offset + half || p.y < 0 || p.y > h) continue;
             ctx.globalAlpha = star.alpha;
             ctx.fillStyle = "#e9e3ff";
@@ -373,16 +377,16 @@
           const gridColor = "rgba(159, 145, 255, .20)";
           ctx.lineWidth = Math.max(1, w / 1100);
           for (let z = -1.3; z >= -18; z -= .8) {
-            const left = project({ x: -15, y: floorY, z }, yaw, pitch, cx, cy, focal, eyeShift);
-            const right = project({ x: 15, y: floorY, z }, yaw, pitch, cx, cy, focal, eyeShift);
+            const left = project({ x: -15, y: floorY, z }, orientation, cx, cy, focal, eyeShift);
+            const right = project({ x: 15, y: floorY, z }, orientation, cx, cy, focal, eyeShift);
             if (left && right) {
               ctx.strokeStyle = `rgba(159,145,255,${Math.max(.015, .13 + z * .004)})`;
               ctx.beginPath(); ctx.moveTo(left.x, left.y); ctx.lineTo(right.x, right.y); ctx.stroke();
             }
           }
           for (let x = -14; x <= 14; x += 1) {
-            const near = project({ x, y: floorY, z: -1.2 }, yaw, pitch, cx, cy, focal, eyeShift);
-            const far = project({ x, y: floorY, z: -18 }, yaw, pitch, cx, cy, focal, eyeShift);
+            const near = project({ x, y: floorY, z: -1.2 }, orientation, cx, cy, focal, eyeShift);
+            const far = project({ x, y: floorY, z: -18 }, orientation, cx, cy, focal, eyeShift);
             if (near && far) {
               ctx.strokeStyle = gridColor;
               ctx.beginPath(); ctx.moveTo(near.x, near.y); ctx.lineTo(far.x, far.y); ctx.stroke();
@@ -391,7 +395,7 @@
 
           const ordered = [...panels].sort((a, b) => b.z - a.z);
           for (const panel of ordered) {
-            const p = project(panel, yaw, pitch, cx, cy, focal, eyeShift);
+            const p = project(panel, orientation, cx, cy, focal, eyeShift);
             if (!p || p.scale < 1) continue;
             const pw = panel.w * p.scale, ph = panel.h * p.scale;
             const x = p.x - pw / 2, y = p.y - ph / 2;
@@ -424,7 +428,7 @@
             ctx.restore();
           }
 
-          const horizon = project({ x: 0, y: -.35, z: -20 }, yaw, pitch, cx, cy, focal, eyeShift);
+          const horizon = project({ x: 0, y: -.35, z: -20 }, orientation, cx, cy, focal, eyeShift);
           if (horizon) {
             const fade = ctx.createLinearGradient(0, horizon.y - 40, 0, h);
             fade.addColorStop(0, "rgba(10,11,22,0)");
@@ -436,8 +440,8 @@
       }
 
       function animate() {
-        state.yaw += angleDifference(state.targetYaw, state.yaw) * .12;
-        state.pitch += (state.targetPitch - state.pitch) * .12;
+        if (!state.gyro) state.targetOrientation = quaternionFromYawPitch(state.targetYaw, state.targetPitch);
+        state.orientation = slerpQuaternion(state.orientation, state.targetOrientation, .12);
         drawScene(preview, false);
         if (state.active) drawScene(vrCanvas, true);
         requestAnimationFrame(animate);
@@ -459,6 +463,31 @@
         ];
       }
 
+      function quaternionFromYawPitch(yaw, pitch) {
+        const aroundY = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
+        const aroundX = [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)];
+        return multiplyQuaternion(aroundY, aroundX);
+      }
+
+      function slerpQuaternion(start, end, amount) {
+        let target = end;
+        let dot = start.reduce((sum, value, index) => sum + value * target[index], 0);
+        if (dot < 0) {
+          target = target.map(value => -value);
+          dot = -dot;
+        }
+        if (dot > .9995) {
+          const blended = start.map((value, index) => value + (target[index] - value) * amount);
+          const length = Math.hypot(...blended);
+          return blended.map(value => value / length);
+        }
+        const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
+        const sine = Math.sin(angle);
+        const startWeight = Math.sin((1 - amount) * angle) / sine;
+        const endWeight = Math.sin(amount * angle) / sine;
+        return start.map((value, index) => value * startWeight + target[index] * endWeight);
+      }
+
       function orientationQuaternion(event, screenAngle) {
         const radians = Math.PI / 180;
         const alpha = event.alpha * radians / 2;
@@ -474,11 +503,6 @@
         return multiplyQuaternion(device, multiplyQuaternion(cameraX, cameraScreen));
       }
 
-      function angleDifference(target, current) {
-        const difference = target - current;
-        return Math.atan2(Math.sin(difference), Math.cos(difference));
-      }
-
       function handleOrientation(event) {
         if (event.alpha == null || event.beta == null || event.gamma == null) return;
         const screenAngle = ((screen.orientation?.angle ?? window.orientation ?? 0) + 360) % 360;
@@ -486,28 +510,20 @@
         if (!state.gyroReference || state.gyroReference.screenAngle !== screenAngle) {
           state.gyroReference = {
             orientation,
-            screenAngle,
-            yaw: state.targetYaw,
-            pitch: state.targetPitch
+            screenAngle
           };
         }
         const reference = state.gyroReference;
         const inverseReference = [-reference.orientation[0], -reference.orientation[1], -reference.orientation[2], reference.orientation[3]];
         const relative = multiplyQuaternion(inverseReference, orientation);
-        const [x, y, z, w] = relative;
-        const pitchDelta = Math.asin(Math.max(-1, Math.min(1, -2 * (y * z - x * w))));
-        const yawDelta = Math.atan2(2 * (x * z + y * w), 1 - 2 * (x * x + y * y));
         if (!state.gyro) {
           state.gyro = true;
           motionStatus.textContent = "Giroscopio activo";
           gyroButton.textContent = "Giroscopio activo";
           vrStatus.textContent = "Modo visor · giroscopio activo";
         }
-        const deadZone = .5 * Math.PI / 180;
-        if (Math.abs(yawDelta) > deadZone) state.targetYaw = reference.yaw + yawDelta;
-        if (Math.abs(pitchDelta) > deadZone) {
-          state.targetPitch = Math.max(-1.1, Math.min(1.1, reference.pitch + pitchDelta));
-        }
+        const dot = Math.abs(relative.reduce((sum, value, index) => sum + value * state.targetOrientation[index], 0));
+        if (2 * Math.acos(Math.min(1, dot)) > .5 * Math.PI / 180) state.targetOrientation = relative;
       }
 
       async function enableGyro() {
@@ -579,7 +595,6 @@
       function updateScreenOrientation() {
         const portrait = window.innerHeight > window.innerWidth;
         vrMode.classList.toggle("portrait", portrait);
-        state.gyroReference = null;
         resizeCanvas(preview);
         if (state.active) resizeCanvas(vrCanvas);
         if (state.active && portrait) vrStatus.textContent = "Gira el teléfono a horizontal";
