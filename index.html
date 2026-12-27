@@ -318,7 +318,7 @@
         const cp = Math.cos(pitch), sp = Math.sin(pitch);
         const x = point.x * cy - point.z * sy;
         const z = point.x * sy + point.z * cy;
-        return { x, y: point.y * cp - z * sp, z: point.y * sp + z * cp };
+        return { x, y: point.y * cp + z * sp, z: -point.y * sp + z * cp };
       }
 
       function project(point, yaw, pitch, cx, cy, focal, eyeShift) {
@@ -436,7 +436,7 @@
       }
 
       function animate() {
-        state.yaw += (state.targetYaw - state.yaw) * .12;
+        state.yaw += angleDifference(state.targetYaw, state.yaw) * .12;
         state.pitch += (state.targetPitch - state.pitch) * .12;
         drawScene(preview, false);
         if (state.active) drawScene(vrCanvas, true);
@@ -450,38 +450,63 @@
         toastTimer = setTimeout(() => toast.classList.remove("show"), 2700);
       }
 
-      function angleDelta(angle, reference) {
-        return ((angle - reference + 540) % 360) - 180;
+      function multiplyQuaternion(a, b) {
+        return [
+          a[0] * b[3] + a[3] * b[0] + a[1] * b[2] - a[2] * b[1],
+          a[1] * b[3] + a[3] * b[1] + a[2] * b[0] - a[0] * b[2],
+          a[2] * b[3] + a[3] * b[2] + a[0] * b[1] - a[1] * b[0],
+          a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+        ];
+      }
+
+      function orientationQuaternion(event, screenAngle) {
+        const radians = Math.PI / 180;
+        const alpha = event.alpha * radians / 2;
+        const beta = event.beta * radians / 2;
+        const gamma = -event.gamma * radians / 2;
+        const aroundY = [0, Math.sin(alpha), 0, Math.cos(alpha)];
+        const aroundX = [Math.sin(beta), 0, 0, Math.cos(beta)];
+        const aroundZ = [0, 0, Math.sin(gamma), Math.cos(gamma)];
+        const cameraX = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2];
+        const screenRadians = screenAngle * radians / 2;
+        const cameraScreen = [0, 0, -Math.sin(screenRadians), Math.cos(screenRadians)];
+        const device = multiplyQuaternion(aroundY, multiplyQuaternion(aroundX, aroundZ));
+        return multiplyQuaternion(device, multiplyQuaternion(cameraX, cameraScreen));
+      }
+
+      function angleDifference(target, current) {
+        const difference = target - current;
+        return Math.atan2(Math.sin(difference), Math.cos(difference));
       }
 
       function handleOrientation(event) {
         if (event.alpha == null || event.beta == null || event.gamma == null) return;
         const screenAngle = ((screen.orientation?.angle ?? window.orientation ?? 0) + 360) % 360;
+        const orientation = orientationQuaternion(event, screenAngle);
         if (!state.gyroReference || state.gyroReference.screenAngle !== screenAngle) {
           state.gyroReference = {
-            alpha: event.alpha,
-            beta: event.beta,
-            gamma: event.gamma,
+            orientation,
             screenAngle,
             yaw: state.targetYaw,
             pitch: state.targetPitch
           };
         }
         const reference = state.gyroReference;
-        const yawDelta = angleDelta(event.alpha, reference.alpha);
-        const pitchSource = screenAngle % 180 === 0 ? event.beta : event.gamma;
-        const pitchReference = screenAngle % 180 === 0 ? reference.beta : reference.gamma;
-        const pitchDirection = screenAngle === 90 ? -1 : 1;
-        const pitchDelta = angleDelta(pitchSource, pitchReference) * pitchDirection;
+        const inverseReference = [-reference.orientation[0], -reference.orientation[1], -reference.orientation[2], reference.orientation[3]];
+        const relative = multiplyQuaternion(inverseReference, orientation);
+        const [x, y, z, w] = relative;
+        const pitchDelta = Math.asin(Math.max(-1, Math.min(1, -2 * (y * z - x * w))));
+        const yawDelta = Math.atan2(2 * (x * z + y * w), 1 - 2 * (x * x + y * y));
         if (!state.gyro) {
           state.gyro = true;
           motionStatus.textContent = "Giroscopio activo";
           gyroButton.textContent = "Giroscopio activo";
           vrStatus.textContent = "Modo visor · giroscopio activo";
         }
-        if (Math.abs(yawDelta) > .35) state.targetYaw = reference.yaw + yawDelta * Math.PI / 180;
-        if (Math.abs(pitchDelta) > .35) {
-          state.targetPitch = Math.max(-1.1, Math.min(1.1, reference.pitch + pitchDelta * Math.PI / 180));
+        const deadZone = .5 * Math.PI / 180;
+        if (Math.abs(yawDelta) > deadZone) state.targetYaw = reference.yaw + yawDelta;
+        if (Math.abs(pitchDelta) > deadZone) {
+          state.targetPitch = Math.max(-1.1, Math.min(1.1, reference.pitch + pitchDelta));
         }
       }
 
@@ -592,7 +617,7 @@
         const dy = event.clientY - state.lastY;
         state.lastX = event.clientX;
         state.lastY = event.clientY;
-        state.targetYaw -= dx * .004;
+        state.targetYaw += dx * .004;
         state.targetPitch = Math.max(-1.1, Math.min(1.1, state.targetPitch + dy * .004));
       }
 
@@ -607,10 +632,10 @@
       });
 
       window.addEventListener("keydown", event => {
-        if (event.key === "ArrowLeft") state.targetYaw -= .12;
-        if (event.key === "ArrowRight") state.targetYaw += .12;
-        if (event.key === "ArrowUp") state.targetPitch = Math.max(-1.1, state.targetPitch - .08);
-        if (event.key === "ArrowDown") state.targetPitch = Math.min(1.1, state.targetPitch + .08);
+        if (event.key === "ArrowLeft") state.targetYaw += .12;
+        if (event.key === "ArrowRight") state.targetYaw -= .12;
+        if (event.key === "ArrowUp") state.targetPitch = Math.min(1.1, state.targetPitch + .08);
+        if (event.key === "ArrowDown") state.targetPitch = Math.max(-1.1, state.targetPitch - .08);
         if (event.key === "Escape" && state.active) leaveVR();
       });
       window.addEventListener("resize", () => {
