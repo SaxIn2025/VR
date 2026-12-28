@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'self'">
+<title>Relevo IA</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header><h1>Relevo IA</h1><span id="active"></span></header>
+<main>
+  <section>
+    <div id="chat" aria-live="polite"></div>
+    <p id="status" role="status"></p>
+    <p id="warnings"></p>
+    <div id="manualBox" hidden>
+      <textarea id="manualPrompt" rows="6" readonly></textarea>
+      <button id="copy">Copiar ficha de contexto</button>
+      <textarea id="manualAnswer" rows="5" placeholder="Pegá acá la respuesta"></textarea>
+      <button id="useAnswer">Usar respuesta</button>
+    </div>
+    <form id="form">
+      <textarea id="question" rows="3" placeholder="Escribí tu pedido"></textarea>
+      <div class="row">
+        <button id="send">Enviar</button>
+        <button type="button" id="cancel">Cancelar</button>
+        <button type="button" id="retry">Reintentar</button>
+        <button type="button" id="discard">Descartar pendiente</button>
+        <button type="button" id="continue" hidden>Continuar respuesta</button>
+      </div>
+    </form>
+  </section>
+  <aside>
+    <h2>Orden de relevo</h2>
+    <select id="order" aria-label="Cambiar de proveedor"></select>
+    <label class="row"><input type="checkbox" id="paused">Pausar rotación</label>
+    <label>Espera máxima ante 429 (segundos)<input type="number" id="maxWait" min="0"></label>
+    <div id="providers"></div>
+    <div class="row">
+      <select id="addType" aria-label="Tipo"><option value="openai">API compatible OpenAI</option><option value="gemini">Gemini</option><option value="manual">Manual</option></select>
+      <button id="add">Agregar</button>
+    </div>
+    <p class="warn">Las claves guardadas en el navegador pueden ser leídas por extensiones o por quien use este equipo. Usá claves sin facturación asociada y revocalas si dudás.</p>
+    <details><summary>Ficha de continuidad</summary><div id="ficha"></div><button id="preview">Revisar lo que se enviaría</button><pre id="previewText"></pre></details>
+    <details><summary>Historial de cambios y errores</summary><ul id="log"></ul></details>
+    <details><summary>Proyecto y copia de seguridad</summary>
+      <label class="row"><input type="checkbox" id="withKeys">Incluir claves</label>
+      <button id="export">Exportar JSON</button>
+      <label>Importar JSON<input type="file" id="import" accept="application/json"></label>
+      <button id="reset">Borrar proyecto</button>
+    </details>
+  </aside>
+</main>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
