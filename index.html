@@ -2,56 +2,922 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-9Dsq2qyFXXC2sQtBDk/rHNUp97Uie8hVXtW2uUMneuY='; style-src 'sha256-WvDFjY0MLatsh/8peywKtSxXK9scYXjsAP6Didk0zCg='; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="theme-color" content="#0f1117">
 <title>Relevo IA</title>
-<link rel="stylesheet" href="styles.css">
+<style>:root{color-scheme:dark;--bg:#0f1117;--card:#191c25;--line:#2a2e3b;--text:#e8e9ee;--dim:#9498a8;--accent:#7c6cff;font-family:system-ui,sans-serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);height:100vh;height:100dvh;display:flex;flex-direction:column;line-height:1.5}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.logo,.avatar{width:32px;height:32px;flex:none;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),#3ec5ff);color:#fff}
+.title{flex:1;min-width:0}
+h1{font-size:1rem;margin:0}h2{font-size:1.2rem}h3{font-size:.95rem}
+#active{display:block;font-size:.75rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+main{flex:1;overflow-y:auto}
+.column{max-width:760px;margin:0 auto;padding:0 14px}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:8px 14px;cursor:pointer}
+button:disabled{opacity:.4}
+.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.icon{padding:6px 11px}
+input:not([type=checkbox]),textarea,select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px;font-size:16px}
+a{color:#8fb6ff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px;margin:12px 0;text-align:left}
+.card p{margin:0}
+#welcome{text-align:center;padding-top:8vh}
+.msg{display:flex;gap:10px;margin:16px 0;min-width:0}
+.msg.user{justify-content:flex-end}
+.bubble{min-width:0;max-width:100%}
+.user .bubble{background:var(--accent);color:#fff;padding:9px 14px;border-radius:18px 18px 4px 18px;max-width:85%}
+.assistant .bubble{flex:1}
+.text{white-space:pre-wrap;overflow-wrap:anywhere}
+.code{background:#090a0e;border:1px solid var(--line);border-radius:10px;margin:8px 0;overflow:hidden}
+.code button{float:right;font-size:.75rem;padding:2px 10px;margin:6px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:10px;font-size:.85rem}
+.meta{color:var(--dim);font-size:.72rem;margin-top:4px}
+.notice .bubble{flex:1;background:#2b1d20;border:1px solid #6b3a42;border-radius:14px;padding:10px 14px;font-size:.9rem}
+.dots span{display:inline-block;width:8px;height:8px;margin:8px 3px 0 0;border-radius:50%;background:var(--dim);animation:blink 1.2s infinite}
+.dots span:nth-child(2){animation-delay:.2s}.dots span:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
+footer{padding:4px 0 calc(10px + env(safe-area-inset-bottom));max-height:45%;overflow-y:auto}
+footer p{margin:4px 0;font-size:.8rem;color:var(--dim)}footer p:empty{display:none}
+#warnings,.warn{color:#e5a84b}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.chips button{font-size:.85rem;padding:5px 12px}
+form{display:flex;align-items:flex-end;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:26px;padding:6px 6px 6px 14px}
+form textarea{border:0!important;background:transparent!important;resize:none;outline:0;max-height:140px;padding:8px 0!important}
+.round{width:40px;height:40px;flex:none;padding:0;background:var(--accent);border:0;color:#fff;font-size:1.1rem}
+dialog{background:var(--card);color:var(--text);border:0;margin:0 0 0 auto;height:100%;max-height:100%;width:min(420px,100%);max-width:100%;padding:14px;overflow-y:auto}
+dialog::backdrop{background:#0009}
+.bar{display:flex;justify-content:space-between;align-items:center}
+label{display:block;margin:8px 0;font-size:.9rem}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.row select{width:auto;flex:1}
+details{border-top:1px solid var(--line);padding:9px 0}
+summary{cursor:pointer}
+#log{font-size:.8rem;padding-left:18px;color:var(--dim)}
+#providers small{display:block;color:var(--dim);margin-top:6px}
+</style>
 </head>
 <body>
-<header><h1>Relevo IA</h1><span id="active"></span></header>
-<main>
-  <section>
+<header>
+  <div class="logo">⇄</div>
+  <div class="title"><h1>Relevo IA</h1><span id="active"></span></div>
+  <button class="icon" id="openPanel" aria-label="Ajustes">⚙</button>
+</header>
+<main id="scroll">
+  <div class="column">
+    <section id="welcome">
+      <h2>¿En qué te ayudo?</h2>
+      <div id="setup" class="card">
+        <p><b>Para recibir respuestas</b> pegá tu clave gratuita de Gemini.</p>
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Conseguir clave en Google AI Studio ↗</a>
+        <input type="password" id="quickKey" placeholder="Pegá la clave acá" autocomplete="off">
+        <button class="primary" id="saveKey">Guardar y probar</button>
+        <small>Se guarda solo en este navegador.</small>
+      </div>
+    </section>
     <div id="chat" aria-live="polite"></div>
+    <div id="manualBox" class="card" hidden>
+      <b>Relevo manual</b>
+      <textarea id="manualPrompt" rows="4" readonly></textarea>
+      <button id="copy">Copiar ficha de contexto</button>
+      <textarea id="manualAnswer" rows="4" placeholder="Pegá acá la respuesta"></textarea>
+      <button class="primary" id="useAnswer">Usar respuesta</button>
+    </div>
+  </div>
+</main>
+<footer>
+  <div class="column">
     <p id="status" role="status"></p>
     <p id="warnings"></p>
-    <div id="manualBox" hidden>
-      <textarea id="manualPrompt" rows="6" readonly></textarea>
-      <button id="copy">Copiar ficha de contexto</button>
-      <textarea id="manualAnswer" rows="5" placeholder="Pegá acá la respuesta"></textarea>
-      <button id="useAnswer">Usar respuesta</button>
+    <div class="chips">
+      <button id="retry" hidden>↻ Reintentar</button>
+      <button id="discard" hidden>✕ Descartar</button>
+      <button id="continue" hidden>Continuar respuesta →</button>
     </div>
     <form id="form">
-      <textarea id="question" rows="3" placeholder="Escribí tu pedido"></textarea>
-      <div class="row">
-        <button id="send">Enviar</button>
-        <button type="button" id="cancel">Cancelar</button>
-        <button type="button" id="retry">Reintentar</button>
-        <button type="button" id="discard">Descartar pendiente</button>
-        <button type="button" id="continue" hidden>Continuar respuesta</button>
-      </div>
+      <textarea id="question" rows="1" placeholder="Escribí tu mensaje…"></textarea>
+      <button class="round" id="send" aria-label="Enviar">↑</button>
+      <button class="round" type="button" id="cancel" aria-label="Detener" hidden>■</button>
     </form>
-  </section>
-  <aside>
-    <h2>Orden de relevo</h2>
-    <select id="order" aria-label="Cambiar de proveedor"></select>
-    <label class="row"><input type="checkbox" id="paused">Pausar rotación</label>
-    <label>Espera máxima ante 429 (segundos)<input type="number" id="maxWait" min="0"></label>
-    <div id="providers"></div>
-    <div class="row">
-      <select id="addType" aria-label="Tipo"><option value="openai">API compatible OpenAI</option><option value="gemini">Gemini</option><option value="manual">Manual</option></select>
-      <button id="add">Agregar</button>
-    </div>
-    <p class="warn">Las claves guardadas en el navegador pueden ser leídas por extensiones o por quien use este equipo. Usá claves sin facturación asociada y revocalas si dudás.</p>
-    <details><summary>Ficha de continuidad</summary><div id="ficha"></div><button id="preview">Revisar lo que se enviaría</button><pre id="previewText"></pre></details>
-    <details><summary>Historial de cambios y errores</summary><ul id="log"></ul></details>
-    <details><summary>Proyecto y copia de seguridad</summary>
-      <label class="row"><input type="checkbox" id="withKeys">Incluir claves</label>
-      <button id="export">Exportar JSON</button>
-      <label>Importar JSON<input type="file" id="import" accept="application/json"></label>
-      <button id="reset">Borrar proyecto</button>
-    </details>
-  </aside>
-</main>
-<script type="module" src="src/app.js"></script>
+  </div>
+</footer>
+<dialog id="panel">
+  <div class="bar"><h2>Ajustes</h2><button class="icon" id="closePanel" aria-label="Cerrar">✕</button></div>
+  <h3>Proveedores (orden de relevo)</h3>
+  <div id="providers"></div>
+  <div class="row">
+    <select id="addType" aria-label="Tipo"><option value="openai">API compatible OpenAI</option><option value="gemini">Gemini</option><option value="manual">Manual</option></select>
+    <button id="add">Agregar</button>
+  </div>
+  <label>Empezar por<select id="order"></select></label>
+  <label class="row"><input type="checkbox" id="paused">Pausar rotación</label>
+  <label>Espera máxima ante 429 (segundos)<input type="number" id="maxWait" min="0"></label>
+  <details><summary>Ficha de continuidad</summary><div id="ficha"></div><button id="preview">Revisar lo que se enviaría</button><pre id="previewText"></pre></details>
+  <details><summary>Historial de cambios y errores</summary><ul id="log"></ul></details>
+  <details><summary>Proyecto y copia de seguridad</summary>
+    <label class="row"><input type="checkbox" id="withKeys">Incluir claves</label>
+    <button id="export">Exportar JSON</button>
+    <label>Importar JSON<input type="file" id="import" accept="application/json"></label>
+    <button id="reset">Borrar conversación</button>
+  </details>
+  <p class="warn">Las claves guardadas en el navegador pueden ser leídas por extensiones o por quien use este equipo.</p>
+</dialog>
+<script type="module">class ProviderError extends Error {
+  // kind: rate_limit | quota | auth | network | server | context | model | bad_request | blocked | manual | aborted
+  constructor(kind, message, extra = {}) {
+    super(message);
+    this.kind = kind;
+    this.retryAfterMs = extra.retryAfterMs ?? null;
+    this.status = extra.status ?? null;
+  }
+}
+
+function parseRetryAfter(value, now = Date.now()) {
+  if (value == null || value === '') return null;
+  if (/^\d+(\.\d+)?$/.test(value)) return Number(value) * 1000;
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? null : Math.max(0, date - now);
+}
+
+function redact(text, secrets = []) {
+  let out = String(text ?? '');
+  for (const s of secrets) if (s && s.length > 3) out = out.split(s).join('[clave]');
+  return out.replace(/(AIza[\w-]{10,}|sk-[\w-]{8,}|Bearer\s+[\w.-]+)/g, '[clave]');
+}
+
+// No todo error significa "sin tokens": se clasifica por código, cuerpo y cabeceras.
+function classifyHttp(status, body, headers) {
+  const err = (Array.isArray(body) ? body[0] : body)?.error ?? {};
+  const message = err.message || `HTTP ${status}`;
+  const all = JSON.stringify(body ?? '').toLowerCase();
+  const retryInfo = err.details?.find?.((d) => d.retryDelay)?.retryDelay;
+  const retryAfterMs = parseRetryAfter(headers?.get('retry-after')) ??
+    (retryInfo ? parseFloat(retryInfo) * 1000 : null);
+  const make = (kind) => new ProviderError(kind, message, { status, retryAfterMs });
+
+  if (/context_length_exceeded|maximum context length|context window|input token count.*exceeds|too many tokens in/.test(all) || status === 413) return make('context');
+  if (status === 402 || /insufficient_quota|perday|per_day|per day|daily limit|credit balance/.test(all)) return make('quota');
+  if (status === 429) return make(/limit: 0\b|billing details/.test(all) && retryAfterMs == null ? 'quota' : 'rate_limit');
+  if (status === 401 || status === 403 || /api[ _]key not valid|api_key_invalid/.test(all)) return make('auth');
+  if (status === 404 || /model_not_found|model.*(not found|does not exist|not supported|decommissioned)/.test(all)) return make('model');
+  if (status === 408 || status >= 500) return make('server');
+  return make('bad_request');
+}
+
+
+async function request(url, init, fetchFn) {
+  let res;
+  try {
+    res = await fetchFn(url, init);
+  } catch (e) {
+    if (init.signal?.aborted) throw new ProviderError('aborted', 'Cancelado');
+    throw new ProviderError('network', 'Error de red o bloqueo CORS');
+  }
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch { /* cuerpo no JSON */ }
+    throw classifyHttp(res.status, body, res.headers);
+  }
+  return res;
+}
+
+// Lee un flujo SSE y llama a onData con cada objeto JSON; devuelve true si vio [DONE].
+async function readSSE(res, onData, signal) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let done = false;
+  const line = (l) => {
+    if (!l.startsWith('data:')) return;
+    const data = l.slice(5).trim();
+    if (data === '[DONE]') { done = true; return; }
+    let json;
+    try { json = JSON.parse(data); } catch { return; }
+    onData(json);
+  };
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop();
+      lines.forEach(line);
+    }
+    line(buffer);
+  } catch (e) {
+    if (signal?.aborted) throw new ProviderError('aborted', 'Cancelado');
+    if (e instanceof ProviderError) throw e;
+    throw new ProviderError('network', 'La respuesta se cortó');
+  }
+  if (signal?.aborted) throw new ProviderError('aborted', 'Cancelado');
+  return done;
+}
+
+
+const DEFAULT_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+
+function geminiAdapter(cfg, fetchFn = (...a) => fetch(...a)) {
+  const base = (cfg.baseUrl || DEFAULT_BASE).replace(/\/$/, '');
+  const headers = { 'content-type': 'application/json', 'x-goog-api-key': cfg.apiKey };
+  const model = encodeURIComponent((cfg.model || '').replace(/^models\//, ''));
+  return {
+    name: cfg.name,
+    model: cfg.model,
+    checkConfig() {
+      if (!cfg.apiKey) return 'Falta la clave API';
+      if (!cfg.model) return 'Falta el modelo';
+      return null;
+    },
+    // Consulta el modelo sin generar texto.
+    async verify(signal) { await request(`${base}/models/${model}`, { headers, signal }, fetchFn); },
+    async send({ system, messages, maxOutputTokens, signal, onText }) {
+      const body = {
+        systemInstruction: { parts: [{ text: system }] },
+        contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+        generationConfig: { maxOutputTokens },
+      };
+      const res = await request(`${base}/models/${model}:streamGenerateContent?alt=sse`,
+        { method: 'POST', headers, body: JSON.stringify(body), signal }, fetchFn);
+      let usage = null;
+      let finish = null;
+      await readSSE(res, (json) => {
+        if (json.error) throw classifyHttp(json.error.code, json, null);
+        if (json.promptFeedback?.blockReason) throw new ProviderError('blocked', `Bloqueado: ${json.promptFeedback.blockReason}`);
+        const c = json.candidates?.[0];
+        const text = c?.content?.parts?.filter((p) => !p.thought).map((p) => p.text || '').join('');
+        if (text) onText(text);
+        if (c?.finishReason) finish = c.finishReason;
+        const u = json.usageMetadata;
+        if (u) usage = { input: u.promptTokenCount, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) };
+      }, signal);
+      if (!finish) throw new ProviderError('network', 'La respuesta se cortó');
+      if (!['STOP', 'MAX_TOKENS'].includes(finish)) throw new ProviderError('blocked', `Generación detenida: ${finish}`);
+      return { usage, truncated: finish === 'MAX_TOKENS', remaining: null };
+    },
+  };
+}
+
+
+function openaiAdapter(cfg, fetchFn = (...a) => fetch(...a)) {
+  const base = (cfg.baseUrl || '').replace(/\/$/, '');
+  const headers = { 'content-type': 'application/json' };
+  if (cfg.apiKey) headers.authorization = `Bearer ${cfg.apiKey}`;
+  return {
+    name: cfg.name,
+    model: cfg.model,
+    checkConfig() {
+      if (!base) return 'Falta la URL base';
+      if (!cfg.model) return 'Falta el modelo';
+      return null; // la clave puede no hacer falta (servidor local o proxy)
+    },
+    async verify(signal) {
+      const res = await request(`${base}/models`, { headers, signal }, fetchFn);
+      const { data } = await res.json();
+      if (data && !data.some((m) => m.id === cfg.model)) throw new ProviderError('model', 'El modelo no aparece en /models');
+    },
+    async send({ system, messages, maxOutputTokens, signal, onText }) {
+      const body = {
+        model: cfg.model,
+        messages: [{ role: 'system', content: system }, ...messages],
+        stream: true,
+        [cfg.maxTokensField || 'max_tokens']: maxOutputTokens,
+      };
+      if (cfg.includeUsage) body.stream_options = { include_usage: true };
+      const res = await request(`${base}/chat/completions`,
+        { method: 'POST', headers, body: JSON.stringify(body), signal }, fetchFn);
+      const left = res.headers.get('x-ratelimit-remaining-tokens');
+      const reqs = res.headers.get('x-ratelimit-remaining-requests');
+      const remaining = [left && `${left} tokens`, reqs && `${reqs} solicitudes`].filter(Boolean).join(', ') || null;
+      let usage = null;
+      let finish = null;
+      const done = await readSSE(res, (json) => {
+        if (json.error) throw classifyHttp(Number(json.error.code) || 500, json, null);
+        const c = json.choices?.[0];
+        if (c?.delta?.content) onText(c.delta.content);
+        if (c?.finish_reason) finish = c.finish_reason;
+        if (json.usage) usage = { input: json.usage.prompt_tokens, output: json.usage.completion_tokens };
+      }, signal);
+      if (!finish && !done) throw new ProviderError('network', 'La respuesta se cortó');
+      if (finish === 'content_filter') throw new ProviderError('blocked', 'Filtrado por el proveedor');
+      return { usage, truncated: finish === 'length', remaining };
+    },
+  };
+}
+
+
+// Proveedor simulado. script: lista de pasos {text, error, retryAfterMs, truncated}; el último se repite.
+function mockAdapter(cfg) {
+  const script = cfg.script || [{ text: `Respuesta simulada de ${cfg.name}.` }];
+  const calls = [];
+  return {
+    name: cfg.name,
+    model: cfg.model || 'mock',
+    calls,
+    checkConfig: () => null,
+    async verify() {},
+    async send(req) {
+      const step = script[Math.min(calls.length, script.length - 1)];
+      calls.push(req);
+      if (step.text) req.onText(step.text);
+      if (step.error) throw new ProviderError(step.error, `Error simulado: ${step.error}`, { retryAfterMs: step.retryAfterMs });
+      return { usage: step.usage || null, truncated: !!step.truncated, remaining: null };
+    },
+  };
+}
+
+
+const manualAdapter = (cfg) => ({
+  name: cfg.name,
+  model: cfg.model || 'web',
+  checkConfig: () => null,
+  async verify() {},
+  async send() { throw new ProviderError('manual', 'Relevo manual'); },
+});
+
+// Para sumar un proveedor nuevo: escribir su adaptador y registrarlo acá.
+const ADAPTERS = { gemini: geminiAdapter, openai: openaiAdapter, manual: manualAdapter, mock: mockAdapter };
+const createAdapter = (cfg) => ADAPTERS[cfg.type](cfg);
+
+const estimateTokens = (text) => Math.ceil((text || '').length / 4);
+
+const FICHA_FIELDS = [
+  ['objetivo', 'Objetivo final'],
+  ['instrucciones', 'Instrucciones y restricciones'],
+  ['contexto', 'Contexto indispensable'],
+  ['decisiones', 'Decisiones tomadas'],
+  ['terminado', 'Trabajo terminado'],
+  ['ultimaVersion', 'Última versión útil'],
+  ['archivos', 'Archivos relevantes y estado del código'],
+  ['errores', 'Errores exactos y pendientes'],
+  ['pruebas', 'Pruebas pendientes'],
+  ['siguientePaso', 'Siguiente paso exacto'],
+];
+
+const HANDOFF = 'Continúa un trabajo ya iniciado. Conserva las decisiones y el formato. No repitas lo terminado. Ejecuta el siguiente paso exacto. Si hubo una respuesta parcial, continúa desde ella sin duplicar contenido.';
+
+const fichaText = (ficha) => FICHA_FIELDS
+  .filter(([k]) => ficha[k]?.trim())
+  .map(([k, label]) => `## ${label}\n${ficha[k]}`)
+  .join('\n\n');
+
+// Arma la solicitud dentro de `budget` tokens (estimados). Orden de recorte: historial viejo, luego el centro
+// de "última versión". Lo esencial (instrucciones, pedido, respuesta parcial) nunca se recorta: si no entra, fits=false.
+function buildRequest(project, { budget, handoff, recentTurns = 4 }) {
+  const notes = [];
+  const ficha = { ...project.ficha };
+  const { question, partial } = project.pending;
+  const done = project.messages.filter((m) => !m.pending);
+  let history = done.slice(-recentTurns * 2);
+  if (done.length > history.length) notes.push(`Se omitieron ${done.length - history.length} mensajes antiguos (siguen guardados).`);
+
+  const assemble = () => {
+    // Si la última versión ya va en el historial, no se envía dos veces.
+    const shown = history.some((m) => m.content === ficha.ultimaVersion) ? { ...ficha, ultimaVersion: '' } : ficha;
+    const card = fichaText(shown);
+    const system = [handoff ? HANDOFF : 'Eres un asistente. Usa la ficha del proyecto como contexto.', card && `# Ficha de continuidad\n${card}`]
+      .filter(Boolean).join('\n\n');
+    const messages = [...history.map(({ role, content }) => ({ role, content })), { role: 'user', content: question }];
+    if (partial) {
+      messages.push({ role: 'assistant', content: partial });
+      messages.push({ role: 'user', content: 'La respuesta anterior quedó cortada. Continúa exactamente donde termina, sin repetir nada ni agregar introducción.' });
+    }
+    const tokens = estimateTokens(system + messages.map((m) => m.content).join('\n')) + messages.length * 4;
+    return { system, messages, tokens };
+  };
+
+  let req = assemble();
+  let dropped = 0;
+  while (req.tokens > budget && history.length) {
+    history = history.slice(1);
+    dropped++;
+    req = assemble();
+  }
+  if (dropped) notes.push(`Por límite de contexto se omitieron ${dropped} mensajes recientes más.`);
+  const version = ficha.ultimaVersion || '';
+  if (req.tokens > budget && version.length > 400) {
+    const keep = Math.max(400, version.length - (req.tokens - budget) * 4 - 200);
+    const half = Math.floor(keep / 2);
+    ficha.ultimaVersion = `${version.slice(0, half)}\n[... RECORTADO ...]\n${version.slice(-half)}`;
+    notes.push(`"Última versión útil" se recortó en el medio (${version.length - half * 2} caracteres omitidos).`);
+    req = assemble();
+  }
+  return { ...req, notes, fits: req.tokens <= budget };
+}
+
+// Quita de `next` lo que repite de `partial` (reinicio completo o solapamiento en la unión).
+function stripOverlap(partial, next) {
+  if (!partial) return next;
+  if (next.startsWith(partial)) return next.slice(partial.length);
+  for (let n = Math.min(partial.length, next.length, 4000); n >= 12; n--) {
+    if (partial.endsWith(next.slice(0, n))) return next.slice(n);
+  }
+  return next;
+}
+
+function manualPrompt(req) {
+  const turns = req.messages.map((m) => `[${m.role === 'user' ? 'Usuario' : 'Asistente'}]\n${m.content}`).join('\n\n');
+  return `${req.system}\n\n${turns}`;
+}
+
+
+const STATUS = {
+  ok: 'disponible',
+  temporary: 'agotado temporalmente',
+  exhausted: 'agotado sin fecha conocida',
+  config: 'error de configuración',
+  unknown: 'desconocido',
+};
+
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  const abort = () => { clearTimeout(t); reject(new ProviderError('aborted', 'Cancelado')); };
+  const t = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, ms);
+  if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
+});
+
+const newProject = () => ({ version: 1, ficha: {}, messages: [], pending: null, log: [] });
+
+class Router {
+  constructor({ project, providers, settings = {}, factory = createAdapter, wait = sleep, now = Date.now, onChange = () => {} }) {
+    Object.assign(this, { project, providers, factory, wait, now, onChange });
+    this.settings = { maxWaitMs: 10000, maxRetries: 2, recentTurns: 4, paused: false, ...settings };
+    this.controller = null;
+    this.live = ''; // texto en curso, para la interfaz
+    this.notes = [];
+  }
+
+  get busy() { return !!this.controller; }
+
+  log(text) {
+    this.project.log.push({ at: this.now(), text: redact(text, this.providers.map((p) => p.apiKey)) });
+    this.project.log = this.project.log.slice(-200);
+    this.onChange();
+  }
+
+  state(p) {
+    if (p.state === 'temporary' && p.until <= this.now()) { p.state = 'ok'; p.until = null; }
+    return p.state || 'ok';
+  }
+
+  mark(p, state, until = null) { p.state = state; p.until = until; }
+
+  cancel() { this.controller?.abort(); }
+
+  send(question, options) {
+    if (this.busy) return Promise.resolve({ status: 'busy' });
+    if (this.project.pending) return Promise.resolve({ status: 'pending' });
+    if (!this.project.ficha.objetivo) this.project.ficha.objetivo = question;
+    this.project.pending = { question, partial: '', by: null };
+    return this.run(options);
+  }
+
+  // Reintenta o continúa el turno pendiente conservando la respuesta parcial.
+  async run({ startId } = {}) {
+    if (this.busy) return { status: 'busy' };
+    if (!this.project.pending) return { status: 'idle' };
+    this.controller = new AbortController();
+    try {
+      return await this.rotate(this.controller.signal, startId);
+    } catch (e) {
+      if (e.kind !== 'aborted') throw e;
+      this.log('Solicitud cancelada.');
+      return { status: 'cancelled' };
+    } finally {
+      this.controller = null;
+      this.live = '';
+      this.onChange();
+    }
+  }
+
+  async rotate(signal, startId) {
+    let queue = this.providers.filter((p) => p.enabled);
+    const start = queue.findIndex((p) => p.id === startId);
+    if (start > 0) queue = [...queue.slice(start), ...queue.slice(0, start)];
+
+    for (const p of queue) {
+      if (this.state(p) !== 'ok' && !(p.state === 'unknown' || p.id === startId && p.state !== 'temporary')) continue;
+      const adapter = this.factory(p);
+      const problem = adapter.checkConfig();
+      if (problem) { this.mark(p, 'config'); this.log(`${p.name}: ${problem}.`); continue; }
+      const result = await this.attempt(p, adapter, signal);
+      if (result) return result;
+      if (this.settings.paused) { this.log('Rotación en pausa: no se cambia de proveedor.'); return { status: 'paused' }; }
+    }
+    const report = this.providers.filter((p) => p.enabled)
+      .map((p) => ({ name: p.name, state: this.state(p), until: p.until || null }));
+    this.log('No hay proveedores disponibles.');
+    return { status: 'exhausted', report };
+  }
+
+  // Devuelve un resultado final, o null para pasar al siguiente proveedor.
+  async attempt(p, adapter, signal) {
+    const pending = this.project.pending;
+    let factor = 1;
+    let retries = 0;
+    let waited = false;
+    let compactions = 0;
+
+    for (;;) {
+      if (signal.aborted) throw new ProviderError('aborted', 'Cancelado');
+      const maxOutputTokens = p.maxOutput || 2048;
+      const budget = Math.floor(((p.contextLimit || 32000) - maxOutputTokens) * 0.9 * factor);
+      const handoff = !!pending.partial || (!!pending.by ? pending.by !== p.id : this.project.lastProvider != null && this.project.lastProvider !== p.id);
+      const req = buildRequest(this.project, { budget, handoff, recentTurns: this.settings.recentTurns });
+      this.notes = req.notes;
+      if (!req.fits) { this.log(`${p.name}: el contexto esencial (~${req.tokens} tokens) no entra en ${budget}.`); return null; }
+      req.notes.forEach((n) => this.log(n));
+      if (p.type === 'manual') {
+        pending.by = p.id;
+        this.log(`${p.name}: esperando respuesta pegada a mano.`);
+        return { status: 'manual', providerId: p.id, prompt: manualPrompt(req) };
+      }
+
+      const before = pending.partial;
+      let raw = '';
+      const onText = (t) => {
+        raw += t;
+        // Se retiene el comienzo hasta poder descartar repeticiones de la parcial.
+        if (before && raw.length < before.length) return;
+        pending.partial = before + stripOverlap(before, raw);
+        this.live = pending.partial;
+        this.onChange();
+      };
+      const flush = (failed) => {
+        // Si cortó mientras todavía repetía el comienzo, no se agrega nada.
+        if (raw && !(failed && before.startsWith(raw))) pending.partial = before + stripOverlap(before, raw);
+      };
+
+      pending.by = p.id;
+      this.log(`Enviando a ${p.name} (${adapter.model}), ~${req.tokens} tokens estimados.`);
+      try {
+        const res = await adapter.send({ system: req.system, messages: req.messages, maxOutputTokens, signal, onText });
+        flush();
+        this.mark(p, 'ok');
+        p.remaining = res.remaining;
+        const usage = res.usage
+          ? { ...res.usage, real: true }
+          : { input: req.tokens, output: estimateTokens(raw), real: false };
+        return this.finish(p, adapter, usage, res.truncated);
+      } catch (e) {
+        flush(true);
+        const err = e instanceof ProviderError ? e : new ProviderError('bad_request', e.message);
+        if (err.kind === 'aborted') throw err;
+        this.log(`${p.name}: ${err.kind} — ${err.message}`);
+        const cut = pending.partial.length > before.length;
+
+        if (err.kind === 'rate_limit') {
+          const ms = err.retryAfterMs ?? 60000;
+          if (err.retryAfterMs != null && ms <= this.settings.maxWaitMs && !waited) {
+            waited = true;
+            this.log(`Esperando ${Math.ceil(ms / 1000)} s (Retry-After).`);
+            await this.wait(ms, signal);
+            continue;
+          }
+          this.mark(p, 'temporary', this.now() + ms);
+        } else if (err.kind === 'quota') {
+          if (err.retryAfterMs) this.mark(p, 'temporary', this.now() + err.retryAfterMs);
+          else this.mark(p, 'exhausted');
+        } else if (err.kind === 'auth' || err.kind === 'model') {
+          this.mark(p, 'config');
+        } else if (err.kind === 'network' || err.kind === 'server') {
+          if (!cut && retries < this.settings.maxRetries) {
+            await this.wait(1000 * 2 ** retries++, signal);
+            continue;
+          }
+          this.mark(p, 'unknown');
+        } else if (err.kind === 'context') {
+          if (compactions++ < 2) { factor /= 2; continue; }
+        }
+        return null;
+      }
+    }
+  }
+
+  finish(p, adapter, usage, truncated) {
+    const { question, partial } = this.project.pending;
+    this.project.messages.push(
+      { role: 'user', content: question },
+      { role: 'assistant', content: partial, provider: p.name, model: adapter.model, usage, truncated },
+    );
+    this.project.ficha.ultimaVersion = partial;
+    this.project.ficha.siguientePaso = truncated ? 'Continuar la última respuesta, que llegó al límite de salida.' : '';
+    this.project.lastProvider = p.id;
+    this.project.pending = null;
+    this.onChange();
+    return { status: 'ok', providerId: p.id, truncated };
+  }
+
+  submitManual(text) {
+    const pending = this.project.pending;
+    const p = this.providers.find((x) => x.id === pending?.by);
+    if (!p || p.type !== 'manual' || !text.trim() || this.busy) return null;
+    pending.partial += stripOverlap(pending.partial, text);
+    const tokens = estimateTokens(text);
+    return this.finish(p, { model: p.model || 'web' }, { input: null, output: tokens, real: false }, false);
+  }
+
+  discard() {
+    if (!this.busy) { this.project.pending = null; this.onChange(); }
+  }
+}
+
+function exportBackup({ project, providers, settings }, includeKeys = false) {
+  const clean = providers.map(({ apiKey, ...p }) => (includeKeys ? { ...p, apiKey } : p));
+  return JSON.stringify({ app: 'relevo-ia', version: 1, project, providers: clean, settings }, null, 2);
+}
+
+function importBackup(json, current = []) {
+  const data = JSON.parse(json);
+  const p = data?.project;
+  if (data?.app !== 'relevo-ia' || data.version !== 1 || !Array.isArray(data.providers) ||
+      !data.providers.every((x) => ['gemini', 'openai', 'manual'].includes(x?.type)) ||
+      !Array.isArray(p?.messages) || !Array.isArray(p.log) || typeof p.ficha !== 'object') {
+    throw new Error('El archivo no es una copia válida de Relevo IA');
+  }
+  // Una clave local solo se conserva si el destino es el mismo: una copia alterada no puede redirigirla.
+  data.providers = data.providers.map((np) => {
+    const old = current.find((o) => o.id === np.id && o.type === np.type && (o.baseUrl || '') === (np.baseUrl || ''));
+    return { ...np, apiKey: np.apiKey || old?.apiKey || '' };
+  });
+  return data;
+}
+
+const open = () => new Promise((resolve, reject) => {
+  const r = indexedDB.open('relevo-ia', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+});
+
+async function tx(mode, fn) {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction('kv', mode);
+    const req = fn(t.objectStore('kv'));
+    t.oncomplete = () => { db.close(); resolve(req.result); };
+    t.onerror = () => { db.close(); reject(t.error); };
+  });
+}
+
+const load = () => tx('readonly', (s) => s.get('state'));
+const save = (value) => tx('readwrite', (s) => s.put(value, 'state'));
+
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...kids);
+  return n;
+};
+const uid = () => crypto.randomUUID();
+
+const DEFAULTS = [
+  { id: 'gemini', type: 'gemini', name: 'Gemini', model: 'gemini-3.5-flash-lite', apiKey: '', enabled: true, maxOutput: 2048, contextLimit: 32000 },
+  { id: 'compatible', type: 'openai', name: 'Compatible OpenAI', baseUrl: '', model: '', apiKey: '', enabled: false, maxOutput: 2048, contextLimit: 16000 },
+  { id: 'manual', type: 'manual', name: 'Manual (web)', model: 'web', enabled: false, maxOutput: 2048, contextLimit: 32000 },
+];
+
+let state = (await load().catch(() => null)) || { project: newProject(), providers: DEFAULTS, settings: {} };
+let router;
+let result = null;
+let active = '';
+let timer = null;
+let notice = ''; // problema del último envío, visible en el chat
+
+// Las claves "solo de sesión" no se escriben en disco.
+const persistable = () => ({ ...state, providers: state.providers.map((p) => (p.sessionOnly ? { ...p, apiKey: '' } : p)) });
+const flushSave = () => {
+  clearTimeout(timer);
+  timer = null;
+  save(structuredClone(persistable())).catch(() => ($('status').textContent = 'No se pudo guardar en este navegador.'));
+};
+const persist = () => { timer ??= setTimeout(flushSave, 300); };
+// Al ocultar o cerrar la pestaña se guarda lo que esté pendiente.
+addEventListener('visibilitychange', () => { if (timer) flushSave(); });
+addEventListener('pagehide', () => { if (timer) flushSave(); });
+
+function init() {
+  router = new Router({ project: state.project, providers: state.providers, settings: state.settings, onChange: () => { persist(); renderChat(); } });
+  state.settings = router.settings;
+  $('paused').checked = router.settings.paused;
+  $('maxWait').value = router.settings.maxWaitMs / 1000;
+  renderAll();
+}
+
+// Texto plano con bloques de código copiables (sin innerHTML).
+const rich = (content) => content.split('```').map((part, i) => {
+  if (i % 2 === 0) return el('div', { className: 'text', textContent: part.trim() });
+  const code = part.replace(/^[\w+-]*\n/, '');
+  return el('div', { className: 'code' },
+    el('button', { type: 'button', textContent: 'Copiar', onclick: (e) => navigator.clipboard.writeText(code).then(() => (e.target.textContent = 'Copiado')) }),
+    el('pre', { textContent: code }));
+});
+const mine = (text) => el('div', { className: 'msg user' }, el('div', { className: 'bubble text', textContent: text }));
+const bot = (...kids) => el('div', { className: 'msg assistant' }, el('div', { className: 'avatar', textContent: '✦' }), el('div', { className: 'bubble' }, ...kids));
+const ready = () => state.providers.some((p) => p.enabled && (p.type === 'manual' || !createAdapter(p).checkConfig()));
+
+function renderChat() {
+  const { messages, pending, log } = state.project;
+  const box = $('scroll');
+  const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const items = messages.map((m) => m.role === 'user' ? mine(m.content) : bot(...rich(m.content),
+    el('div', { className: 'meta', textContent: `${m.provider} · ${m.model} · ${m.usage?.real ? 'tokens reales' : 'tokens estimados'}: ${m.usage?.input ?? '?'} / ${m.usage?.output ?? '?'}${m.truncated ? ' · cortada por límite' : ''}` })));
+  if (pending) {
+    items.push(mine(pending.question));
+    const current = state.providers.find((p) => p.id === pending.by);
+    const kids = pending.partial ? rich(pending.partial) : [];
+    if (router.busy) {
+      kids.push(el('div', { className: 'dots' }, el('span'), el('span'), el('span')),
+        el('div', { className: 'meta', textContent: `${current?.name || 'La IA'} está respondiendo…` }));
+    } else if (pending.partial) kids.push(el('div', { className: 'meta', textContent: 'Respuesta parcial guardada' }));
+    if (kids.length) items.push(bot(...kids));
+  }
+  if (notice && !router.busy) items.push(el('div', { className: 'msg notice' }, el('div', { className: 'bubble text', textContent: notice })));
+  $('chat').replaceChildren(...items);
+  if (stick) box.scrollTop = box.scrollHeight;
+  $('welcome').hidden = !!(messages.length || pending);
+  $('setup').hidden = ready();
+  const now = state.providers.find((p) => p.id === (router.busy ? pending?.by : state.project.lastProvider))
+    || state.providers.find((p) => p.enabled);
+  $('active').textContent = !ready() ? 'Falta configurar un proveedor' : now ? `${now.name} · ${now.model}` : '';
+  $('send').hidden = router.busy;
+  $('send').disabled = !!pending;
+  $('cancel').hidden = !router.busy;
+  $('retry').hidden = $('discard').hidden = router.busy || !pending;
+  $('continue').hidden = !!pending || !messages.at(-1)?.truncated;
+  $('warnings').textContent = router.notes.join(' ');
+  $('log').replaceChildren(...log.slice(-60).reverse().map((l) => el('li', { textContent: `${new Date(l.at).toLocaleTimeString()} ${l.text}` })));
+}
+
+function renderProviders() {
+  $('order').replaceChildren(el('option', { value: '', textContent: 'Automático (por prioridad)' }),
+    ...state.providers.filter((p) => p.enabled).map((p) => el('option', { value: p.id, textContent: `Empezar por ${p.name}` })));
+  $('order').value = active;
+  $('providers').replaceChildren(...state.providers.map((p, i) => {
+    const change = (key, value) => {
+      p[key] = value;
+      router.mark(p, 'ok');
+      persist();
+      renderProviders();
+    };
+    const input = (label, key, type = 'text') => el('label', {}, label,
+      el('input', { type, value: p[key] ?? '', autocomplete: 'off', onchange: (e) => change(key, type === 'number' ? Number(e.target.value) : e.target.value.trim()) }));
+    const check = (label, key) => el('label', { className: 'row' }, el('input', { type: 'checkbox', checked: !!p[key], onchange: (e) => change(key, e.target.checked) }), label);
+    const move = (d) => () => {
+      const j = i + d;
+      if (router.busy || j < 0 || j >= state.providers.length) return;
+      [state.providers[i], state.providers[j]] = [state.providers[j], state.providers[i]];
+      persist();
+      renderProviders();
+    };
+    const st = router.state(p);
+    const fields = [input('Nombre', 'name')];
+    if (p.type !== 'manual') {
+      fields.push(input('Modelo', 'model'), input(p.type === 'openai' ? 'URL base (…/v1)' : 'URL base (vacía = oficial)', 'baseUrl'),
+        input('Clave API', 'apiKey', 'password'), check('Clave solo en esta sesión', 'sessionOnly'),
+        input('Máx. salida (tokens)', 'maxOutput', 'number'));
+    }
+    fields.push(input('Límite de contexto (tokens)', 'contextLimit', 'number'));
+    if (p.type === 'openai') fields.push(check('Pedir consumo real (stream_options)', 'includeUsage'));
+    return el('details', {},
+      el('summary', { textContent: `${i + 1}. ${p.enabled ? '' : '(off) '}${p.name} — ${STATUS[st]}${p.until ? ` hasta ${new Date(p.until).toLocaleTimeString()}` : ''} · cuota restante: ${p.remaining || 'desconocida'}` }),
+      check('Activado', 'enabled'), ...fields,
+      el('div', { className: 'row' },
+        el('button', { textContent: '↑', title: 'Subir', onclick: move(-1) }),
+        el('button', { textContent: '↓', title: 'Bajar', onclick: move(1) }),
+        el('button', { textContent: 'Reactivar', onclick: () => { router.mark(p, 'ok'); persist(); renderProviders(); } }),
+        el('button', { textContent: 'Probar', onclick: async () => {
+          try {
+            const a = createAdapter(p);
+            const problem = a.checkConfig();
+            if (problem) throw new Error(problem);
+            await a.verify(AbortSignal.timeout(15000));
+            $('status').textContent = `${p.name}: configuración aceptada (no garantiza que quede cuota).`;
+          } catch (e) { $('status').textContent = `${p.name}: ${redact(e.message, [p.apiKey])}`; }
+        } }),
+        el('button', { textContent: 'Quitar', onclick: () => { if (router.busy || !confirm(`¿Quitar ${p.name}?`)) return; state.providers.splice(i, 1); persist(); renderProviders(); } })),
+      el('small', { textContent: p.type === 'manual' ? 'Copiás la ficha a la web del servicio y pegás la respuesta.' : `Se envían ficha, mensajes recientes y tu pedido a: ${p.baseUrl || 'generativelanguage.googleapis.com'}` }));
+  }));
+}
+
+function renderFicha() {
+  $('ficha').replaceChildren(...FICHA_FIELDS.map(([k, label]) => el('label', {}, label,
+    el('textarea', { rows: 2, value: state.project.ficha[k] || '', onchange: (e) => { state.project.ficha[k] = e.target.value; persist(); } }))));
+}
+
+function renderAll() { renderChat(); renderProviders(); renderFicha(); }
+
+async function handle(promise) {
+  $('manualBox').hidden = true;
+  $('status').textContent = '';
+  notice = '';
+  const since = state.project.log.length;
+  renderChat();
+  result = await promise;
+  const messages = {
+    cancelled: 'Detenido. Lo parcial quedó guardado.', busy: 'Ya hay una solicitud en curso.',
+    pending: 'Hay un mensaje pendiente: reintentalo o descartalo.', paused: 'Rotación en pausa. Reintentá o cambiá de proveedor.',
+    manual: 'Copiá la ficha, pegala en la web y traé la respuesta.',
+  };
+  $('status').textContent = messages[result.status] || '';
+  if (result.status === 'exhausted') {
+    const errors = state.project.log.slice(since).map((l) => l.text).filter((t) => !t.startsWith('Enviando'));
+    const waits = result.report.filter((r) => r.until).map((r) => `${r.name}: reintentar desde ${new Date(r.until).toLocaleTimeString()}`);
+    notice = ['No pude obtener respuesta.', ...(errors.length ? errors : result.report.map((r) => `${r.name}: ${STATUS[r.state]}`)), ...waits, 'Revisá ⚙ Ajustes y tocá Reintentar.'].join('\n');
+  }
+  if (result.status === 'manual') {
+    $('manualBox').hidden = false;
+    $('manualPrompt').value = result.prompt;
+    $('manualAnswer').value = '';
+  }
+  renderAll();
+  $('scroll').scrollTop = $('scroll').scrollHeight;
+}
+
+$('form').onsubmit = (e) => {
+  e.preventDefault();
+  const q = $('question').value.trim();
+  if (!q || router.busy || state.project.pending) return;
+  if (!ready()) { $('status').textContent = 'Primero pegá tu clave (arriba) o activá un proveedor en ⚙.'; return; }
+  $('question').value = '';
+  $('question').style.height = 'auto';
+  handle(router.send(q, { startId: active }));
+};
+$('question').oninput = (e) => { e.target.style.height = 'auto'; e.target.style.height = `${e.target.scrollHeight}px`; };
+// Enter envía solo con teclado físico; en el teléfono hace salto de línea.
+$('question').onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); $('form').requestSubmit(); }
+};
+$('openPanel').onclick = () => { renderAll(); $('panel').showModal(); };
+$('closePanel').onclick = () => $('panel').close();
+$('panel').onclose = () => renderChat();
+$('saveKey').onclick = async () => {
+  const key = $('quickKey').value.trim();
+  if (!key || router.busy) return;
+  let p = state.providers.find((x) => x.type === 'gemini');
+  if (!p) state.providers.unshift((p = { ...DEFAULTS[0], id: uid() }));
+  const candidate = { ...p, apiKey: key, enabled: true };
+  $('status').textContent = 'Probando la clave…';
+  try {
+    await createAdapter(candidate).verify(AbortSignal.timeout(15000));
+    Object.assign(p, candidate);
+    router.mark(p, 'ok');
+    $('quickKey').value = '';
+    $('status').textContent = '✓ Clave aceptada. Ya podés escribir.';
+    persist();
+    renderAll();
+  } catch (e) { $('status').textContent = `No funcionó: ${redact(e.message, [key])}`; }
+};
+$('retry').onclick = () => handle(router.run({ startId: active }));
+$('continue').onclick = () => handle(router.send('Continúa desde donde quedó, sin repetir.', { startId: active }));
+$('cancel').onclick = () => router.cancel();
+$('discard').onclick = () => { notice = ''; $('status').textContent = ''; router.discard(); $('manualBox').hidden = true; renderAll(); };
+$('order').onchange = (e) => { active = e.target.value; };
+$('paused').onchange = (e) => { router.settings.paused = e.target.checked; persist(); };
+$('maxWait').onchange = (e) => { router.settings.maxWaitMs = Math.max(0, Number(e.target.value)) * 1000; persist(); };
+$('copy').onclick = () => navigator.clipboard.writeText($('manualPrompt').value).catch(() => $('manualPrompt').select());
+$('useAnswer').onclick = () => { if (router.submitManual($('manualAnswer').value)) { notice = ''; $('manualBox').hidden = true; $('status').textContent = 'Listo.'; renderAll(); } };
+$('preview').onclick = () => {
+  const project = { ...state.project, pending: state.project.pending || { question: $('question').value || '(tu próximo pedido)', partial: '' } };
+  const p = state.providers.find((x) => x.id === active) || state.providers.find((x) => x.enabled);
+  const req = buildRequest(project, { budget: ((p?.contextLimit || 32000) - (p?.maxOutput || 2048)) * 0.9, handoff: true, recentTurns: router.settings.recentTurns });
+  $('previewText').textContent = `${req.notes.join('\n')}\n~${req.tokens} tokens ESTIMADOS${req.fits ? '' : ' (NO ENTRA)'}\n\n${manualPrompt(req)}`;
+};
+$('add').onclick = () => {
+  state.providers.push({ id: uid(), type: $('addType').value, name: 'Nuevo', model: '', baseUrl: '', apiKey: '', enabled: false, maxOutput: 2048, contextLimit: 16000 });
+  persist();
+  renderProviders();
+};
+$('export').onclick = () => {
+  const keys = $('withKeys').checked;
+  if (keys && !confirm('El archivo tendrá tus claves en texto plano. ¿Continuar?')) return;
+  const url = URL.createObjectURL(new Blob([exportBackup(state, keys)], { type: 'application/json' }));
+  el('a', { href: url, download: 'relevo-ia-copia.json' }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+$('import').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || router.busy || !confirm('Reemplaza el proyecto y la configuración actuales. ¿Continuar?')) return;
+  try {
+    const data = importBackup(await file.text(), state.providers);
+    state = { project: data.project, providers: data.providers, settings: data.settings || {} };
+    persist();
+    init();
+  } catch (err) { $('status').textContent = err.message; }
+};
+$('reset').onclick = () => {
+  if (router.busy || !confirm('¿Borrar la conversación y la ficha? (los proveedores se conservan)')) return;
+  state.project = newProject();
+  persist();
+  init();
+};
+
+init();
+</script>
 </body>
 </html>
